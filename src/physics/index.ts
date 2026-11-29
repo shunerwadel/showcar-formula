@@ -29,6 +29,7 @@ export {
   DEFAULT_PASS2_CONTROLS,
   DYNAMICS_PRESETS,
   ackermannSteer,
+  alphaFromFy,
   clamp,
   coupleLateralG,
   normalizeControls,

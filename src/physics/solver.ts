@@ -18,9 +18,10 @@ const G = 9.80665
 
 /** Classroom tire / chassis teaching constants (not full multi-body). */
 const MU = 1.65
-const CORNERING_STIFFNESS_PER_N = 0.12 // deg⁻¹ scale into Pacejka B·C product feel
 const PACEJKA_B = 10
 const PACEJKA_C = 1.3
+/** Linear cornering stiffness scale: Fy ≈ Cα · α_deg · (Fz/FzRef) before Pacejka shaping. */
+const CA_PER_FZ = 0.55 // N per deg per N of Fz — ~900 N/deg at 1600 N
 const RIDE_RATE_N_PER_M = 120_000 // total heave-ish stiffness for deflection viz
 const ROLL_GAIN_DEG_PER_G = 2.8
 const PITCH_GAIN_DEG_PER_G = 1.6
@@ -112,6 +113,25 @@ export function pacejkaFy(alphaDeg: number, fz: number, mu = MU): number {
   if (D <= 0) return 0
   const alphaRad = (alphaDeg * Math.PI) / 180
   return D * Math.sin(PACEJKA_C * Math.atan(PACEJKA_B * alphaRad))
+}
+
+/**
+ * Invert Pacejka (approx) for classroom α from a demanded Fy.
+ * Uses linear start then clamps to a peak-slip band so rears can saturate.
+ */
+export function alphaFromFy(fyDemand: number, fz: number, mu = MU): number {
+  const D = mu * Math.max(fz, 0)
+  if (D <= 1e-3) return 0
+  const ratio = clamp(fyDemand / D, -0.999, 0.999)
+  // Invert D·sin(C·atan(B·α)) ≈ for small: D·C·B·α_rad
+  const linearAlphaDeg =
+    ((fyDemand / Math.max(CA_PER_FZ * Math.max(fz, 1), 1)) )
+  // Blend toward peak α as we approach friction limit (~7–9° for this B,C)
+  const peakAlphaDeg = 8.5
+  const sat = Math.abs(ratio)
+  const alphaDeg =
+    (1 - sat) * linearAlphaDeg + sat * Math.sign(fyDemand || 1) * peakAlphaDeg * sat
+  return clamp(alphaDeg, -12, 12)
 }
 
 /** Combined-slip saturation: scale Fx,Fy to lie inside μFz circle. */
@@ -233,12 +253,32 @@ export function solveSteadyState(
     config.frontTrack,
   )
 
-  // Chassis velocity: mostly +X; small +Y from lateral accel / yaw rate approx
   const vx = Math.max(controls.speedMps, 0.5)
-  // β ≈ ay * (b/V²) bicycle — keep small for overlays
-  const betaRad = clamp(ay * b / (vx * vx + 1), -0.25, 0.25)
-  const vy = vx * Math.tan(betaRad)
-  const yawRate = ay / vx // rad/s steady
+  // Steady yaw rate from prescribed lateral accel (circular path).
+  const yawRate = ay / vx
+
+  /*
+   * ROOT-CAUSE FIX (rear tires never saturated):
+   * The previous kinematic β ≈ ay·b/V² with r = ay/V made rear patch lateral
+   * velocity ≈ (ay/V)·(b − L/2) ≈ 0 when CG is near mid-axle, so α_rear ≈ 0
+   * and Fy_rear ≈ 0 always. Classroom model instead distributes m·ay by axle
+   * normal-load share, derives α from that demand, and sets velocity heading
+   * = heading − α for overlays.
+   */
+  const fyTotal = m * ay
+  const fzFrontAxleNow = fzFL + fzFR
+  // Axle lateral demand proportional to vertical load (teaching LLTD feel).
+  const fyFrontAxle =
+    fzSum > 0 ? fyTotal * (fzFrontAxleNow / fzSum) : fyTotal * 0.5
+  const fyRearAxle = fyTotal - fyFrontAxle
+
+  const splitByFz = (demand: number, fzL: number, fzR: number): [number, number] => {
+    const axle = fzL + fzR
+    if (axle <= 1e-6) return [demand * 0.5, demand * 0.5]
+    return [(fzL / axle) * demand, (fzR / axle) * demand]
+  }
+  const [fyFLDemand, fyFRDemand] = splitByFz(fyFrontAxle, fzFL, fzFR)
+  const [fyRLDemand, fyRRDemand] = splitByFz(fyRearAxle, fzRL, fzRR)
 
   // Longitudinal force demand from m·ax, split by brake bias / drive (RWD)
   const fxTotal = m * ax
@@ -246,44 +286,40 @@ export function solveSteadyState(
   let fxFR = 0
   let fxRL = 0
   let fxRR = 0
-  if (fxTotal < 0) {
-    // Braking
+  if (fxTotal < -1e-6) {
     const fFront = fxTotal * controls.frontBrakeBias
     const fRear = fxTotal * (1 - controls.frontBrakeBias)
-    const fShare = (fz: number, axle: number) => (axle > 0 ? (fz / axle) * 1 : 0.5)
-    fxFL = fFront * fShare(fzFL, fzFL + fzFR)
-    fxFR = fFront * fShare(fzFR, fzFL + fzFR)
-    fxRL = fRear * fShare(fzRL, fzRL + fzRR)
-    fxRR = fRear * fShare(fzRR, fzRL + fzRR)
-  } else {
-    // Drive — rear biased
-    fxRL = fxTotal * 0.5
-    fxRR = fxTotal * 0.5
+    ;[fxFL, fxFR] = splitByFz(fFront, fzFL, fzFR)
+    ;[fxRL, fxRR] = splitByFz(fRear, fzRL, fzRR)
+  } else if (fxTotal > 1e-6) {
+    // Drive — rear biased (RWD teaching car)
+    ;[fxRL, fxRR] = splitByFz(fxTotal, fzRL, fzRR)
   }
 
   const steers = [steerFL, steerFR, 0, 0]
   const corners = ['FL', 'FR', 'RL', 'RR'] as const
   const fxRaw = [fxFL, fxFR, fxRL, fxRR]
+  const fyDemand = [fyFLDemand, fyFRDemand, fyRLDemand, fyRRDemand]
 
   const tires = corners.map((corner, i) => {
     const [px, py] = patches[i]
     const headingDeg = steers[i]
-    // Velocity at patch: v + ω × r
-    const vPatchX = vx - yawRate * py
-    const vPatchY = vy + yawRate * px
-    const velocityHeadingDeg = (Math.atan2(vPatchY, vPatchX) * 180) / Math.PI
-    const alphaDeg = headingDeg - velocityHeadingDeg
-    // Soften alpha with cornering stiffness feel then Pacejka
-    const alphaEff = alphaDeg * CORNERING_STIFFNESS_PER_N * 8
-    let fy = pacejkaFy(alphaEff, fzArr[i])
-    // Sign: +alpha (heading left of velocity) → +Fy (left)
-    const sat = saturateCombined(fxRaw[i], fy, fzArr[i])
-    const deflectionM = fzArr[i] / RIDE_RATE_N_PER_M
+    const fz = fzArr[i]
+
+    // α from lateral demand so rears get real slip under cornering / oversteer
+    const alphaDeg = alphaFromFy(fyDemand[i], fz)
+    // Overlay: velocity heading = wheel heading − α (ISO: +α = heading left of velocity)
+    const velocityHeadingDeg = headingDeg - alphaDeg
+
+    // Forward Pacejka from that α, then combine with Fx inside μFz
+    const fyFromSlip = pacejkaFy(alphaDeg, fz)
+    const sat = saturateCombined(fxRaw[i], fyFromSlip, fz)
+    const deflectionM = fz / RIDE_RATE_N_PER_M
 
     const tire: TireCornerState = {
       corner,
       contactPatch: [px, py, 0.01],
-      fz: fzArr[i],
+      fz,
       fx: sat.fx,
       fy: sat.fy,
       fxy: sat.fxy,
@@ -296,6 +332,13 @@ export function solveSteadyState(
     }
     return tire
   }) as VehicleState['tires']
+
+  // Body sideslip from rear axle mean velocity heading (teaching HUD / chassis v)
+  const rearVelHeading =
+    ((tires[2].velocityHeadingDeg + tires[3].velocityHeadingDeg) / 2) *
+    (Math.PI / 180)
+  const betaRad = clamp(rearVelHeading, -0.35, 0.35)
+  const vy = vx * Math.tan(betaRad)
 
   return {
     position: [0, 0, 0],
@@ -379,8 +422,9 @@ export const DYNAMICS_PRESETS: DynamicsPreset[] = [
     controls: normalizeControls({
       speedMps: 55,
       steeringDeg: 8,
-      longitudinalG: 0.35,
-      lateralG: 1.85,
+      // Power-on + high Ay → rear combined slip hits μ first (RWD).
+      longitudinalG: 0.9,
+      lateralG: 2.2,
       frontBrakeBias: 0.55,
     }),
   },
