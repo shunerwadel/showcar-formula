@@ -1,0 +1,11 @@
+Model Information:
+* title:	2012 Dallara DW12
+* source:	https://sketchfab.com/3d-models/2012-dallara-dw12-cd4cdf512b9741548924fa0cb943ed4b
+* author:	Tiaan.Pretorius (https://sketchfab.com/Tiaan.Pretorius)
+
+Model License:
+* license type:	CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
+* requirements:	Author must be credited. Commercial use is allowed.
+
+If you use this 3D model in your project be sure to copy paste this credit wherever you share it:
+This work is based on "2012 Dallara DW12" (https://sketchfab.com/3d-models/2012-dallara-dw12-cd4cdf512b9741548924fa0cb943ed4b) by Tiaan.Pretorius (https://sketchfab.com/Tiaan.Pretorius) licensed under CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)
