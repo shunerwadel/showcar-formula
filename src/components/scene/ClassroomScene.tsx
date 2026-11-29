@@ -1,5 +1,6 @@
+import { Suspense } from 'react'
 import { Canvas } from '@react-three/fiber'
-import { ContactShadows, Environment } from '@react-three/drei'
+import { ContactShadows, Environment, Html } from '@react-three/drei'
 import type { VehicleConfig } from '../../physics'
 import { FORMULA_CAR_CONFIG } from '../../physics'
 import { VehicleModel } from './VehicleModel'
@@ -7,6 +8,10 @@ import { GroundGrid } from './GroundGrid'
 import { IsoAxisHelper } from './IsoAxisHelper'
 import { CameraController } from './CameraController'
 import type { CameraPresetId } from './cameraPresets'
+import type {
+  MeshMapping,
+  ModelCalibration,
+} from './FormulaCarModel'
 
 export interface ClassroomSceneProps {
   config?: VehicleConfig
@@ -15,6 +20,14 @@ export interface ClassroomSceneProps {
   cameraPreset: CameraPresetId
   cameraTransitionKey: number
   drsOpen?: boolean
+  calibration?: ModelCalibration
+  meshMapping?: MeshMapping
+  onModelInfo?: (info: {
+    meshNames: string[]
+    mapping: MeshMapping
+    bbox: { x: number; y: number; z: number }
+    autoOffset: [number, number, number]
+  }) => void
 }
 
 /**
@@ -30,6 +43,9 @@ export function ClassroomScene({
   cameraPreset,
   cameraTransitionKey,
   drsOpen = false,
+  calibration,
+  meshMapping,
+  onModelInfo,
 }: ClassroomSceneProps) {
   return (
     <Canvas
@@ -42,7 +58,6 @@ export function ClassroomScene({
       <color attach="background" args={['#0a1220']} />
       <fog attach="fog" args={['#0a1220', 12, 32]} />
 
-      {/* Studio lighting */}
       <ambientLight intensity={0.35} />
       <directionalLight
         castShadow
@@ -63,7 +78,6 @@ export function ClassroomScene({
 
       <CameraController presetId={cameraPreset} transitionKey={cameraTransitionKey} />
 
-      {/* Soft contact shadow in Three.js space under the ISO root */}
       <ContactShadows
         position={[0, 0.001, 0]}
         opacity={0.45}
@@ -79,16 +93,28 @@ export function ClassroomScene({
       */}
       <group rotation={[-Math.PI / 2, 0, 0]}>
         <GroundGrid size={24} />
-        <VehicleModel
-          config={config}
-          bodyOpacity={bodyOpacity}
-          drsOpen={drsOpen}
-          steerDeg={0}
-          wheelSpinRad={0}
-        />
+        <Suspense
+          fallback={
+            <Html center>
+              <div className="rounded-sm border border-white/10 bg-[#071221]/90 px-4 py-2 font-mono text-xs text-slate-300">
+                Loading IndyCar GLTF…
+              </div>
+            </Html>
+          }
+        >
+          <VehicleModel
+            config={config}
+            bodyOpacity={bodyOpacity}
+            drsOpen={drsOpen}
+            steerDeg={0}
+            wheelSpinRad={0}
+            calibration={calibration}
+            meshMapping={meshMapping}
+            onModelInfo={onModelInfo}
+          />
+        </Suspense>
         <IsoAxisHelper visible={showIsoAxes} size={2.4} />
 
-        {/* CG marker for teaching */}
         <mesh position={config.cgPosition}>
           <sphereGeometry args={[0.04, 16, 16]} />
           <meshStandardMaterial

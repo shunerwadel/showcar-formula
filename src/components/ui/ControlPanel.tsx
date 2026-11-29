@@ -2,6 +2,12 @@ import { CAMERA_PRESETS, type CameraPresetId } from '../scene/cameraPresets'
 import type { UnitSystem } from '../../physics'
 import { formatLength, unitLabels } from '../../physics'
 import { FORMULA_CAR_CONFIG } from '../../physics'
+import type {
+  BBoxSize,
+  ModelCalibration,
+  MeshMapping,
+} from '../scene/FormulaCarModel'
+import { ModelSetupPanel } from './ModelSetupPanel'
 
 export interface ControlPanelProps {
   collapsed: boolean
@@ -14,6 +20,12 @@ export interface ControlPanelProps {
   onToggleIsoAxes: () => void
   units: UnitSystem
   onToggleUnits: () => void
+  calibration: ModelCalibration
+  onCalibrationChange: (next: ModelCalibration) => void
+  bbox: BBoxSize | null
+  meshNames: string[]
+  mapping: MeshMapping
+  onMappingChange: (next: MeshMapping) => void
 }
 
 export function ControlPanel({
@@ -27,6 +39,12 @@ export function ControlPanel({
   onToggleIsoAxes,
   units,
   onToggleUnits,
+  calibration,
+  onCalibrationChange,
+  bbox,
+  meshNames,
+  mapping,
+  onMappingChange,
 }: ControlPanelProps) {
   const labels = unitLabels(units)
   const cfg = FORMULA_CAR_CONFIG
@@ -191,8 +209,17 @@ export function ControlPanel({
             </dl>
           </section>
 
+          <ModelSetupPanel
+            calibration={calibration}
+            onCalibrationChange={onCalibrationChange}
+            bbox={bbox}
+            meshNames={meshNames}
+            mapping={mapping}
+            onMappingChange={onMappingChange}
+          />
+
           <p className="mt-auto text-[10px] leading-relaxed text-slate-600">
-            Race Engineering Classroom · Pass 1 · ISO 8855 vehicle frame
+            Race Engineering Classroom · Pass 1 · Dallara DW12 GLTF (CC-BY-4.0)
           </p>
         </div>
       )}

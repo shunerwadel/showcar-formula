@@ -18,10 +18,11 @@ export function VehicleModel({ config, ...rest }: VehicleModelProps) {
       return (
         <group>
           <mesh position={config.cgPosition}>
-            <boxGeometry args={[config.wheelbase * 0.8, config.frontTrack * 0.6, 0.5]} />
+            <boxGeometry
+              args={[config.wheelbase * 0.8, config.frontTrack * 0.6, 0.5]}
+            />
             <meshStandardMaterial color="#64748b" wireframe />
           </mesh>
-          <FormulaCarModel config={config} {...rest} bodyOpacity={0} />
         </group>
       )
     default: {

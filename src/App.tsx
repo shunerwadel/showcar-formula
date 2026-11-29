@@ -1,10 +1,16 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ClassroomScene } from './components/scene/ClassroomScene'
 import { ControlPanel } from './components/ui/ControlPanel'
 import {
   CAMERA_PRESETS,
   type CameraPresetId,
 } from './components/scene/cameraPresets'
+import {
+  DEFAULT_CALIBRATION,
+  type BBoxSize,
+  type MeshMapping,
+  type ModelCalibration,
+} from './components/scene/FormulaCarModel'
 import type { UnitSystem } from './physics'
 import { FORMULA_CAR_CONFIG } from './physics'
 
@@ -15,6 +21,13 @@ export default function App() {
   const [units, setUnits] = useState<UnitSystem>('metric')
   const [cameraPreset, setCameraPreset] = useState<CameraPresetId>('isometric')
   const [cameraTransitionKey, setCameraTransitionKey] = useState(0)
+
+  const [calibration, setCalibration] =
+    useState<ModelCalibration>(DEFAULT_CALIBRATION)
+  const [meshNames, setMeshNames] = useState<string[]>([])
+  const [mapping, setMapping] = useState<MeshMapping>({})
+  const [bbox, setBBox] = useState<BBoxSize | null>(null)
+  const autoOffsetApplied = useRef(false)
 
   const selectCamera = useCallback((id: CameraPresetId) => {
     setCameraPreset(id)
@@ -29,9 +42,33 @@ export default function App() {
     })
   }, [])
 
+  const onModelInfo = useCallback(
+    (info: {
+      meshNames: string[]
+      mapping: MeshMapping
+      bbox: BBoxSize
+      autoOffset: [number, number, number]
+    }) => {
+      setMeshNames(info.meshNames)
+      setMapping((prev) =>
+        Object.keys(prev).length > 0 ? prev : info.mapping,
+      )
+      setBBox(info.bbox)
+      if (!autoOffsetApplied.current) {
+        autoOffsetApplied.current = true
+        setCalibration((c) => ({ ...c, offset: info.autoOffset }))
+      }
+    },
+    [],
+  )
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      ) {
         return
       }
       const preset = CAMERA_PRESETS.find((p) => p.shortcut === e.key)
@@ -51,18 +88,21 @@ export default function App() {
 
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-[#060d18] text-slate-100">
-      {/* Circuit-trace atmosphere inspired by the course flyer */}
       <div className="pointer-events-none absolute inset-0 opacity-[0.07]">
         <div className="absolute -right-20 -top-20 h-96 w-96 rotate-12 border border-slate-400/40" />
         <div className="absolute right-24 top-32 h-40 w-40 border border-slate-400/30" />
         <div className="absolute bottom-10 left-10 h-64 w-64 -rotate-6 border border-slate-400/20" />
       </div>
 
-      {/* Header */}
       <header className="absolute left-0 top-0 z-20 flex items-center gap-4 px-5 py-4">
         <div className="flex h-10 w-10 items-center justify-center rounded-sm bg-[#052f5f] shadow-lg shadow-[#052f5f]/40">
           <svg viewBox="0 0 32 32" className="h-6 w-6" aria-hidden>
-            <path d="M6 22 L16 8 L26 22 Z" stroke="#e31837" strokeWidth="2" fill="none" />
+            <path
+              d="M6 22 L16 8 L26 22 Z"
+              stroke="#e31837"
+              strokeWidth="2"
+              fill="none"
+            />
             <circle cx="16" cy="18" r="3" fill="#e31837" />
           </svg>
         </div>
@@ -76,16 +116,16 @@ export default function App() {
         </div>
       </header>
 
-      {/* Vehicle badge */}
       <div className="absolute bottom-4 left-4 z-20 rounded-sm border border-white/10 bg-[#071221]/85 px-3 py-2 backdrop-blur-sm">
-        <p className="font-display text-[10px] tracking-[0.2em] text-slate-400">VEHICLE</p>
+        <p className="font-display text-[10px] tracking-[0.2em] text-slate-400">
+          VEHICLE
+        </p>
         <p className="text-sm text-slate-100">{FORMULA_CAR_CONFIG.name}</p>
         <p className="font-mono text-[10px] text-slate-500">
-          ISO 8855 · {FORMULA_CAR_CONFIG.bodyStyle}
+          ISO 8855 · {FORMULA_CAR_CONFIG.bodyStyle} · Dallara DW12
         </p>
       </div>
 
-      {/* 3D viewport */}
       <main
         className={`absolute inset-0 transition-[right] duration-300 ${
           panelCollapsed ? 'right-12' : 'right-[22rem]'
@@ -97,6 +137,9 @@ export default function App() {
           showIsoAxes={showIsoAxes}
           cameraPreset={cameraPreset}
           cameraTransitionKey={cameraTransitionKey}
+          calibration={calibration}
+          meshMapping={mapping}
+          onModelInfo={onModelInfo}
         />
       </main>
 
@@ -113,6 +156,12 @@ export default function App() {
         onToggleUnits={() =>
           setUnits((u) => (u === 'metric' ? 'imperial' : 'metric'))
         }
+        calibration={calibration}
+        onCalibrationChange={setCalibration}
+        bbox={bbox}
+        meshNames={meshNames}
+        mapping={mapping}
+        onMappingChange={setMapping}
       />
     </div>
   )
