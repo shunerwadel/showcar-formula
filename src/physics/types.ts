@@ -56,16 +56,67 @@ export interface VehicleConfig {
   frontalArea: number
 }
 
-/** Driver / classroom control inputs (dimensionless or degrees). */
+/**
+ * Driver / classroom control inputs.
+ * Pass 2 adds steady-state dynamics knobs; Pass 1 fields retained.
+ */
 export interface ControlInputs {
-  /** Steering wheel angle (deg); + = left (ISO yaw sense). */
-  steeringAngleDeg: number
-  /** Throttle pedal 0..1. */
+  /** Steering road-wheel command (deg); + = left (ISO yaw sense). Range typically −25…+25. */
+  steeringDeg: number
+  /** @deprecated Alias of steeringDeg for Pass 1 callers. */
+  steeringAngleDeg?: number
+
+  /** Forward speed (m/s). Classroom range ~10…85. */
+  speedMps: number
+
+  /**
+   * Longitudinal acceleration in g (+accel / −brake).
+   * Classroom range about −2.5…+1.2.
+   */
+  longitudinalG: number
+
+  /**
+   * Lateral acceleration in g (+left). May be coupled from steering for UI;
+   * classroom range about −2.5…+2.5.
+   */
+  lateralG: number
+
+  /** Front brake bias fraction 0.5…0.7 (50–70% front). */
+  frontBrakeBias: number
+
+  /** Throttle pedal 0..1 (Pass 1 / derived). */
   throttle: number
-  /** Brake pedal 0..1. */
+  /** Brake pedal 0..1 (Pass 1 / derived). */
   brake: number
   /** DRS flap open (formula cars). */
   drsOpen: boolean
+}
+
+/** Per-corner tire / contact-patch steady-state quantities (SI). */
+export interface TireCornerState {
+  corner: CornerId
+  /** Contact patch position in ISO chassis frame [x,y,z] (m), Z≈0. */
+  contactPatch: [number, number, number]
+  /** Vertical load Fz (N), clamped ≥ 0. */
+  fz: number
+  /** Longitudinal tire force Fx (N); +drive / −brake at patch. */
+  fx: number
+  /** Lateral tire force Fy (N), + = left (ISO). */
+  fy: number
+  /** Combined planar force magnitude (N). */
+  fxy: number
+  /** Peak grip radius μ·Fz (N). */
+  gripPeak: number
+  /** Utilization |Fxy| / gripPeak, 0…~1+. */
+  saturation: number
+  /** Slip angle α (deg); tire heading vs velocity. */
+  alphaDeg: number
+  /** Road-wheel heading (deg) about Z; + = left. */
+  headingDeg: number
+  /** Velocity heading at patch (deg) about Z. */
+  velocityHeadingDeg: number
+  /** Vertical tire/suspension deflection (m), + = compression. */
+  deflectionM: number
 }
 
 /**
@@ -85,6 +136,20 @@ export interface VehicleState {
   wheelSpinRad: [number, number, number, number]
   /** Road-wheel steer angles FL, FR (deg); rear typically 0. */
   roadWheelSteerDeg: [number, number]
+
+  /** Sprung-mass heave (m), ISO +Z from static ride. */
+  heaveM: number
+  /** Pitch (deg), ISO + = nose down. */
+  pitchDeg: number
+  /** Roll (deg), ISO + = right side down. */
+  rollDeg: number
+
+  /** Ax, Ay in g (classroom HUD). */
+  accelG: [number, number]
+  /** Per-corner tire states FL, FR, RL, RR. */
+  tires: [TireCornerState, TireCornerState, TireCornerState, TireCornerState]
+  /** Vertical load share fractions summing ≈ 1. */
+  loadFraction: [number, number, number, number]
 }
 
 /** Corner abbreviations used throughout the classroom. */

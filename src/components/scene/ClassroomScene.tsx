@@ -1,17 +1,16 @@
-import { Suspense } from 'react'
-import { Canvas } from '@react-three/fiber'
+import { Suspense, useRef, useState } from 'react'
+import { Canvas, useFrame } from '@react-three/fiber'
 import { ContactShadows, Environment, Html } from '@react-three/drei'
-import type { VehicleConfig } from '../../physics'
+import type { Group } from 'three'
+import type { VehicleConfig, VehicleState } from '../../physics'
 import { FORMULA_CAR_CONFIG } from '../../physics'
 import { VehicleModel } from './VehicleModel'
 import { GroundGrid } from './GroundGrid'
 import { IsoAxisHelper } from './IsoAxisHelper'
 import { CameraController } from './CameraController'
+import { TireDynamicsOverlay } from './TireDynamicsOverlay'
 import type { CameraPresetId } from './cameraPresets'
-import type {
-  MeshMapping,
-  ModelCalibration,
-} from './FormulaCarModel'
+import type { MeshMapping, ModelCalibration } from './FormulaCarModel'
 
 export interface ClassroomSceneProps {
   config?: VehicleConfig
@@ -28,13 +27,16 @@ export interface ClassroomSceneProps {
     bbox: { x: number; y: number; z: number }
     autoOffset: [number, number, number]
   }) => void
+  vehicleState: VehicleState
+  speedMps: number
+  showTireOverlay: boolean
+  flipSpinAxis: boolean
 }
 
 /**
  * Classroom 3D viewport.
  * Single coordinate-frame transform at the ISO root:
  *   rotation={[-Math.PI / 2, 0, 0]}
- * so all vehicle parts stay authored natively in ISO 8855.
  */
 export function ClassroomScene({
   config = FORMULA_CAR_CONFIG,
@@ -46,6 +48,10 @@ export function ClassroomScene({
   calibration,
   meshMapping,
   onModelInfo,
+  vehicleState,
+  speedMps,
+  showTireOverlay,
+  flipSpinAxis,
 }: ClassroomSceneProps) {
   return (
     <Canvas
@@ -87,10 +93,6 @@ export function ClassroomScene({
         color="#020617"
       />
 
-      {/*
-        ISO 8855 root: the ONLY place we convert vehicle coords → Three.js.
-        +X forward, +Y left, +Z up  →  Three Y-up after this rotation.
-      */}
       <group rotation={[-Math.PI / 2, 0, 0]}>
         <GroundGrid size={24} />
         <Suspense
@@ -102,15 +104,22 @@ export function ClassroomScene({
             </Html>
           }
         >
-          <VehicleModel
+          <AnimatedVehicle
             config={config}
             bodyOpacity={bodyOpacity}
             drsOpen={drsOpen}
-            steerDeg={0}
-            wheelSpinRad={0}
             calibration={calibration}
             meshMapping={meshMapping}
             onModelInfo={onModelInfo}
+            vehicleState={vehicleState}
+            speedMps={speedMps}
+            flipSpinAxis={flipSpinAxis}
+          />
+          <TireDynamicsOverlay
+            config={config}
+            state={vehicleState}
+            visible={showTireOverlay}
+            calibration={calibration}
           />
         </Suspense>
         <IsoAxisHelper visible={showIsoAxes} size={2.4} />
@@ -127,5 +136,85 @@ export function ClassroomScene({
         </mesh>
       </group>
     </Canvas>
+  )
+}
+
+function AnimatedVehicle({
+  config,
+  bodyOpacity,
+  drsOpen,
+  calibration,
+  meshMapping,
+  onModelInfo,
+  vehicleState,
+  speedMps,
+  flipSpinAxis,
+}: {
+  config: VehicleConfig
+  bodyOpacity: number
+  drsOpen?: boolean
+  calibration?: ModelCalibration
+  meshMapping?: MeshMapping
+  onModelInfo?: ClassroomSceneProps['onModelInfo']
+  vehicleState: VehicleState
+  speedMps: number
+  flipSpinAxis: boolean
+}) {
+  const groupRef = useRef<Group>(null)
+  const spinRef = useRef(0)
+  const displayRef = useRef({
+    heave: vehicleState.heaveM,
+    pitch: vehicleState.pitchDeg,
+    roll: vehicleState.rollDeg,
+    steerFL: vehicleState.roadWheelSteerDeg[0],
+    steerFR: vehicleState.roadWheelSteerDeg[1],
+  })
+  const accum = useRef(0)
+  const [, setTick] = useState(0)
+
+  useFrame((_, dt) => {
+    const k = 1 - Math.exp(-8 * dt)
+    const d = displayRef.current
+    d.heave += (vehicleState.heaveM - d.heave) * k
+    d.pitch += (vehicleState.pitchDeg - d.pitch) * k
+    d.roll += (vehicleState.rollDeg - d.roll) * k
+    d.steerFL += (vehicleState.roadWheelSteerDeg[0] - d.steerFL) * k
+    d.steerFR += (vehicleState.roadWheelSteerDeg[1] - d.steerFR) * k
+
+    spinRef.current += (speedMps / Math.max(config.tireRadius, 0.2)) * dt
+
+    if (groupRef.current) {
+      groupRef.current.position.z = d.heave
+      groupRef.current.rotation.x = (d.roll * Math.PI) / 180
+      groupRef.current.rotation.y = (d.pitch * Math.PI) / 180
+    }
+
+    accum.current += dt
+    if (accum.current > 0.05) {
+      accum.current = 0
+      setTick((n) => n + 1)
+    }
+  })
+
+  const d = displayRef.current
+
+  return (
+    <group ref={groupRef}>
+      <VehicleModel
+        config={config}
+        bodyOpacity={bodyOpacity}
+        drsOpen={drsOpen}
+        steerFLDeg={d.steerFL}
+        steerFRDeg={d.steerFR}
+        wheelSpinRad={spinRef.current}
+        heave={0}
+        pitchDeg={0}
+        rollDeg={0}
+        flipSpinAxis={flipSpinAxis}
+        calibration={calibration}
+        meshMapping={meshMapping}
+        onModelInfo={onModelInfo}
+      />
+    </group>
   )
 }

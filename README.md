@@ -31,6 +31,7 @@ npm run preview
 | --- | --- |
 | `1`–`5` | Camera presets |
 | `X` | Cycle bodywork X-ray (solid → X-ray → cutaway) |
+| `T` | Toggle Tires & Dynamics overlay |
 
 ## Architecture notes
 
