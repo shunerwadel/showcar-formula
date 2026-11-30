@@ -9,6 +9,7 @@ import { GroundGrid } from './GroundGrid'
 import { IsoAxisHelper } from './IsoAxisHelper'
 import { CameraController } from './CameraController'
 import { TireDynamicsOverlay } from './TireDynamicsOverlay'
+import { AeroOverlay } from './AeroOverlay'
 import type { CameraPresetId } from './cameraPresets'
 import type { MeshMapping, ModelCalibration } from './FormulaCarModel'
 
@@ -19,6 +20,7 @@ export interface ClassroomSceneProps {
   cameraPreset: CameraPresetId
   cameraTransitionKey: number
   drsOpen?: boolean
+  frontWingAngleDeg?: number
   calibration?: ModelCalibration
   meshMapping?: MeshMapping
   onModelInfo?: (info: {
@@ -30,6 +32,7 @@ export interface ClassroomSceneProps {
   vehicleState: VehicleState
   speedMps: number
   showTireOverlay: boolean
+  showAeroOverlay: boolean
   flipSpinAxis: boolean
 }
 
@@ -45,12 +48,14 @@ export function ClassroomScene({
   cameraPreset,
   cameraTransitionKey,
   drsOpen = false,
+  frontWingAngleDeg = 18,
   calibration,
   meshMapping,
   onModelInfo,
   vehicleState,
   speedMps,
   showTireOverlay,
+  showAeroOverlay,
   flipSpinAxis,
 }: ClassroomSceneProps) {
   return (
@@ -120,6 +125,14 @@ export function ClassroomScene({
             state={vehicleState}
             visible={showTireOverlay}
             calibration={calibration}
+          />
+          <AeroOverlay
+            config={config}
+            state={vehicleState}
+            visible={showAeroOverlay}
+            calibration={calibration}
+            drsOpen={drsOpen}
+            frontWingAngleDeg={frontWingAngleDeg}
           />
         </Suspense>
         <IsoAxisHelper visible={showIsoAxes} size={2.4} />

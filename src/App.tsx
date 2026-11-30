@@ -40,6 +40,7 @@ export default function App() {
   })
   const [coupleLatFromSteer, setCoupleLatFromSteer] = useState(true)
   const [tiresMode, setTiresMode] = useState(true)
+  const [aeroMode, setAeroMode] = useState(true)
   const [flipSpinAxis, setFlipSpinAxis] = useState(false)
 
   const vehicleState = useMemo(
@@ -113,6 +114,10 @@ export default function App() {
         e.preventDefault()
         setTiresMode((v) => !v)
       }
+      if (e.key === 'a' || e.key === 'A') {
+        e.preventDefault()
+        setAeroMode((v) => !v)
+      }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -150,7 +155,29 @@ export default function App() {
 
       {tiresMode && <GGFrictionHud state={vehicleState} />}
 
-      {!tiresMode && (
+      {aeroMode && (
+        <div
+          className={`absolute z-20 max-w-xs rounded-sm border border-cyan-500/30 bg-[#071221]/90 px-3 py-2 backdrop-blur-sm ${
+            tiresMode ? 'bottom-4 left-[17rem]' : 'bottom-4 left-4'
+          }`}
+        >
+          <p className="font-display text-[10px] tracking-[0.2em] text-cyan-300">
+            AERODYNAMICS
+          </p>
+          <p className="font-mono text-[11px] text-slate-200">
+            DF {vehicleState.aero.totalDownforceN.toFixed(0)} N · Drag{' '}
+            {vehicleState.aero.totalDragN.toFixed(0)} N · L/D{' '}
+            {vehicleState.aero.liftToDrag.toFixed(2)}
+          </p>
+          <p className="font-mono text-[10px] text-slate-400">
+            Balance {vehicleState.aero.aeroBalanceFrontPct.toFixed(0)}%F · CoP X{' '}
+            {vehicleState.aero.copX.toFixed(2)} m
+            {vehicleState.aero.venturiStalled ? ' · STALL' : ''}
+          </p>
+        </div>
+      )}
+
+      {!tiresMode && !aeroMode && (
         <div className="absolute bottom-4 left-4 z-20 rounded-sm border border-white/10 bg-[#071221]/85 px-3 py-2 backdrop-blur-sm">
           <p className="font-display text-[10px] tracking-[0.2em] text-slate-400">
             VEHICLE
@@ -173,12 +200,15 @@ export default function App() {
           showIsoAxes={showIsoAxes}
           cameraPreset={cameraPreset}
           cameraTransitionKey={cameraTransitionKey}
+          drsOpen={dynamicsControls.drsOpen}
+          frontWingAngleDeg={dynamicsControls.frontWingAngleDeg}
           calibration={calibration}
           meshMapping={mapping}
           onModelInfo={onModelInfo}
           vehicleState={vehicleState}
           speedMps={dynamicsControls.speedMps}
           showTireOverlay={tiresMode}
+          showAeroOverlay={aeroMode}
           flipSpinAxis={flipSpinAxis}
         />
       </main>
@@ -208,6 +238,9 @@ export default function App() {
         onCoupleLatFromSteer={onCoupleLat}
         tiresMode={tiresMode}
         onTiresMode={setTiresMode}
+        aeroMode={aeroMode}
+        onAeroMode={setAeroMode}
+        vehicleState={vehicleState}
         flipSpinAxis={flipSpinAxis}
         onFlipSpinAxis={setFlipSpinAxis}
       />

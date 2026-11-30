@@ -1,5 +1,5 @@
 import { CAMERA_PRESETS, type CameraPresetId } from '../scene/cameraPresets'
-import type { ControlInputs, UnitSystem } from '../../physics'
+import type { ControlInputs, UnitSystem, VehicleState } from '../../physics'
 import { formatLength, unitLabels } from '../../physics'
 import { FORMULA_CAR_CONFIG } from '../../physics'
 import type {
@@ -9,6 +9,7 @@ import type {
 } from '../scene/FormulaCarModel'
 import { ModelSetupPanel } from './ModelSetupPanel'
 import { DynamicsPanel } from './DynamicsPanel'
+import { AeroPanel } from './AeroPanel'
 
 export interface ControlPanelProps {
   collapsed: boolean
@@ -33,6 +34,9 @@ export interface ControlPanelProps {
   onCoupleLatFromSteer: (v: boolean) => void
   tiresMode: boolean
   onTiresMode: (v: boolean) => void
+  aeroMode: boolean
+  onAeroMode: (v: boolean) => void
+  vehicleState: VehicleState
   flipSpinAxis: boolean
   onFlipSpinAxis: (v: boolean) => void
 }
@@ -60,6 +64,9 @@ export function ControlPanel({
   onCoupleLatFromSteer,
   tiresMode,
   onTiresMode,
+  aeroMode,
+  onAeroMode,
+  vehicleState,
   flipSpinAxis,
   onFlipSpinAxis,
 }: ControlPanelProps) {
@@ -235,6 +242,15 @@ export function ControlPanel({
             onTiresMode={onTiresMode}
           />
 
+          <AeroPanel
+            controls={dynamicsControls}
+            onControlsChange={onDynamicsControlsChange}
+            state={vehicleState}
+            units={units}
+            aeroMode={aeroMode}
+            onAeroMode={onAeroMode}
+          />
+
           <ModelSetupPanel
             calibration={calibration}
             onCalibrationChange={onCalibrationChange}
@@ -247,7 +263,7 @@ export function ControlPanel({
           />
 
           <p className="mt-auto text-[10px] leading-relaxed text-slate-600">
-            Race Engineering Classroom · Pass 2 · Tires & Dynamics
+            Race Engineering Classroom · Pass 3 · Aerodynamics
           </p>
         </div>
       )}

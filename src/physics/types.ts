@@ -58,7 +58,7 @@ export interface VehicleConfig {
 
 /**
  * Driver / classroom control inputs.
- * Pass 2 adds steady-state dynamics knobs; Pass 1 fields retained.
+ * Pass 2 adds steady-state dynamics knobs; Pass 3 adds aero setup.
  */
 export interface ControlInputs {
   /** Steering road-wheel command (deg); + = left (ISO yaw sense). Range typically −25…+25. */
@@ -88,8 +88,49 @@ export interface ControlInputs {
   throttle: number
   /** Brake pedal 0..1 (Pass 1 / derived). */
   brake: number
-  /** DRS flap open (formula cars). */
+  /** DRS flap open (formula cars) — dumps rear wing DF / drag. */
   drsOpen: boolean
+
+  /** Front wing angle of attack (deg). Classroom 5…35. */
+  frontWingAngleDeg: number
+  /** Rear wing angle of attack (deg). Classroom 5…35. */
+  rearWingAngleDeg: number
+  /**
+   * Static ride height (mm). Classroom 20…80.
+   * Lower → more Venturi suction until stall threshold, then sharp DF drop.
+   */
+  rideHeightMm: number
+}
+
+/**
+ * Steady-state aerodynamic teaching outputs (SI, ISO 8855).
+ * Downforce magnitudes are positive when pressing the car toward the ground (−Z).
+ */
+export interface AeroState {
+  /** Dynamic pressure q = ½ρV² (Pa). */
+  q: number
+  /** Front-wing downforce (N). */
+  frontDownforceN: number
+  /** Rear-wing downforce (N), DRS-reduced when open. */
+  rearDownforceN: number
+  /** Underbody / Venturi downforce (N). */
+  underbodyDownforceN: number
+  /** Alias of underbodyDownforceN for overlay copy. */
+  venturiDownforceN: number
+  /** Total downforce front+rear+underbody (N). */
+  totalDownforceN: number
+  /** Total aerodynamic drag (N), acts −X. */
+  totalDragN: number
+  /** Lift-to-drag ratio |DF| / Drag (dimensionless). */
+  liftToDrag: number
+  /** Aero balance % on front axle (0…100). */
+  aeroBalanceFrontPct: number
+  /** Center of pressure X in ISO chassis frame (m). */
+  copX: number
+  /** True when ride height is below Venturi stall threshold. */
+  venturiStalled: boolean
+  /** Normalized Venturi efficiency 0…1 (1 = peak suction). */
+  venturiEfficiency: number
 }
 
 /** Per-corner tire / contact-patch steady-state quantities (SI). */
@@ -150,6 +191,8 @@ export interface VehicleState {
   tires: [TireCornerState, TireCornerState, TireCornerState, TireCornerState]
   /** Vertical load share fractions summing ≈ 1. */
   loadFraction: [number, number, number, number]
+  /** Pass 3 aerodynamic state (q, DF split, drag, L/D, CoP). */
+  aero: AeroState
 }
 
 /** Corner abbreviations used throughout the classroom. */
