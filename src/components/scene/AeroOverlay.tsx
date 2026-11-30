@@ -2,15 +2,14 @@ import { useMemo } from 'react'
 import { Line, Text } from '@react-three/drei'
 import * as THREE from 'three'
 import type { VehicleConfig, VehicleState } from '../../physics'
-import type { ModelCalibration } from './FormulaCarModel'
-import { DEFAULT_CALIBRATION } from './FormulaCarModel'
+import { axlePositions, wheelCenterPositions } from '../../physics'
 
 export interface AeroOverlayProps {
   config: VehicleConfig
   state: VehicleState
   visible: boolean
-  /** ISO offset from FormulaCarModel calibration (meters). */
-  calibration?: ModelCalibration
+  /** Kept for API compatibility; chassis-frame paths do not re-apply GLTF offset. */
+  calibration?: unknown
   /** DRS open — flatter rear wake / flap cue. */
   drsOpen?: boolean
   /** Front wing AoA (deg) for upwash strength. */
@@ -21,47 +20,59 @@ const DF_SCALE = 1 / 14000
 const DRAG_SCALE = 1 / 9000
 
 /**
- * Pass 3 aerodynamics overlay in ISO 8855.
- * Freestream relative to the car flows −X (rearward).
- * Parent ClassroomScene applies the ISO→Three root transform.
+ * Pass 3 aerodynamics overlay in ISO 8855 chassis frame
+ * (+X forward, +Y left, +Z up; origin mid-axle / ground — same as CG marker).
+ *
+ * Do NOT parent under FormulaCarModel `calibration.offset`: that translation
+ * only centers the GLTF mesh after autofit; re-applying it shifts streamlines
+ * off the car (typically ~+Y / left). Freestream relative to the car flows −X.
  */
 export function AeroOverlay({
   config,
   state,
   visible,
-  calibration = DEFAULT_CALIBRATION,
   drsOpen = false,
   frontWingAngleDeg = 18,
 }: AeroOverlayProps) {
   if (!visible) return null
 
   const { aero } = state
-  const offset = calibration.offset
   const pressureNorm = clamp01(aero.q / 4500)
+  const { frontX, rearX } = axlePositions(config)
+  const wheels = wheelCenterPositions(config)
 
   return (
-    <group position={offset}>
+    <group>
       <FrontWingStreamlines
+        config={config}
+        frontX={frontX}
         speedNorm={pressureNorm}
         wingAngleDeg={frontWingAngleDeg}
         intensity={aero.frontDownforceN}
       />
+      <TireStreamlines
+        wheels={wheels}
+        tireRadius={config.tireRadius}
+        speedNorm={pressureNorm}
+      />
       <UnderbodyVenturi
+        config={config}
+        frontX={frontX}
+        rearX={rearX}
         stalled={aero.venturiStalled}
         efficiency={aero.venturiEfficiency}
         speedNorm={pressureNorm}
         intensity={aero.underbodyDownforceN}
       />
       <RearWingWake
+        config={config}
+        rearX={rearX}
         drsOpen={drsOpen || false}
         speedNorm={pressureNorm}
         intensity={aero.rearDownforceN}
       />
 
-      <ForceArrows
-        config={config}
-        state={state}
-      />
+      <ForceArrows config={config} state={state} />
 
       <Text
         position={[aero.copX, 0, 0.55]}
@@ -78,11 +89,16 @@ export function AeroOverlay({
   )
 }
 
+/** Front-wing / upwash — span inside front track, just ahead of front axle. */
 function FrontWingStreamlines({
+  config,
+  frontX,
   speedNorm,
   wingAngleDeg,
   intensity,
 }: {
+  config: VehicleConfig
+  frontX: number
   speedNorm: number
   wingAngleDeg: number
   intensity: number
@@ -90,21 +106,23 @@ function FrontWingStreamlines({
   const upwash = 0.08 + (wingAngleDeg / 35) * 0.18
   const color = speedColor(speedNorm)
   const opacity = 0.35 + clamp01(intensity / 4000) * 0.45
+  const halfSpan = config.frontTrack * 0.32
 
   const paths = useMemo(() => {
     const out: [number, number, number][][] = []
-    for (const y of [-0.55, -0.25, 0.25, 0.55]) {
+    const yLanes = [-halfSpan, -halfSpan * 0.45, halfSpan * 0.45, halfSpan]
+    for (const y of yLanes) {
       const pts: [number, number, number][] = []
       for (let i = 0; i <= 14; i++) {
         const t = i / 14
-        const x = 2.4 - t * 1.35
-        const z = 0.12 + Math.sin(t * Math.PI) * upwash * (1 - t * 0.35)
-        pts.push([x, y * (1 - t * 0.15), z])
+        const x = frontX + 0.55 - t * 1.15
+        const z = 0.1 + Math.sin(t * Math.PI) * upwash * (1 - t * 0.35)
+        pts.push([x, y, z])
       }
       out.push(pts)
     }
     return out
-  }, [upwash])
+  }, [frontX, halfSpan, upwash])
 
   return (
     <group>
@@ -122,49 +140,121 @@ function FrontWingStreamlines({
   )
 }
 
+/**
+ * Tire airflow over/around each contact — ISO Y = ±half track from config.
+ */
+function TireStreamlines({
+  wheels,
+  tireRadius,
+  speedNorm,
+}: {
+  wheels: ReturnType<typeof wheelCenterPositions>
+  tireRadius: number
+  speedNorm: number
+}) {
+  const color = speedColor(speedNorm)
+  const paths = useMemo(() => {
+    const out: [number, number, number][][] = []
+    for (const [wx, wy] of wheels) {
+      // Outer + inner grazes past the tire section
+      for (const ySide of [1, -1] as const) {
+        const y = wy + ySide * tireRadius * 0.35 * Math.sign(wy || 1)
+        const pts: [number, number, number][] = []
+        for (let i = 0; i <= 16; i++) {
+          const t = i / 16
+          const x = wx + 0.55 - t * 1.1
+          // Rise over the tire crown, settle aft
+          const over =
+            Math.exp(-((t - 0.45) ** 2) / 0.06) * tireRadius * 0.95
+          const z = 0.04 + over
+          pts.push([x, y, z])
+        }
+        out.push(pts)
+      }
+      // Centerline over the tire (top of carcass)
+      const crown: [number, number, number][] = []
+      for (let i = 0; i <= 14; i++) {
+        const t = i / 14
+        const x = wx + 0.45 - t * 0.95
+        const over = Math.exp(-((t - 0.4) ** 2) / 0.05) * tireRadius * 1.15
+        crown.push([x, wy, 0.05 + over])
+      }
+      out.push(crown)
+    }
+    return out
+  }, [wheels, tireRadius])
+
+  return (
+    <group>
+      {paths.map((pts, i) => (
+        <Line
+          key={`tire-${i}`}
+          points={pts}
+          color={color}
+          lineWidth={1.35}
+          transparent
+          opacity={0.4 + speedNorm * 0.25}
+        />
+      ))}
+    </group>
+  )
+}
+
+/**
+ * Underbody Venturi — under the floor on centerline / tunnel Y stations
+ * (well inside track), Z just above ground.
+ */
 function UnderbodyVenturi({
+  config,
+  frontX,
+  rearX,
   stalled,
   efficiency,
   speedNorm,
   intensity,
 }: {
+  config: VehicleConfig
+  frontX: number
+  rearX: number
   stalled: boolean
   efficiency: number
   speedNorm: number
   intensity: number
 }) {
+  // Tunnel lanes: near centerline, inside sidepods (≪ half track)
+  const tunnelY = config.frontTrack * 0.12
   const paths = useMemo(() => {
     const out: [number, number, number][][] = []
-    const yLanes = [-0.35, -0.12, 0.12, 0.35]
+    const yLanes = [-tunnelY, -tunnelY * 0.35, tunnelY * 0.35, tunnelY]
+    const x0 = frontX + 0.15
+    const x1 = rearX - 0.2
     for (const y of yLanes) {
       const pts: [number, number, number][] = []
-      for (let i = 0; i <= 18; i++) {
-        const t = i / 18
-        const x = 1.6 - t * 3.2
-        // Throat near mid-car; rise at diffuser
-        const throat = Math.sin(Math.min(1, t / 0.55) * Math.PI) * 0.04 * efficiency
-        const diffuser = t > 0.55 ? ((t - 0.55) / 0.45) ** 1.4 * 0.12 : 0
-        let z = 0.035 - throat + diffuser
+      for (let i = 0; i <= 20; i++) {
+        const t = i / 20
+        const x = x0 + (x1 - x0) * t
+        // Throat mid-floor; rise at rear diffuser
+        const throat =
+          Math.sin(Math.min(1, t / 0.55) * Math.PI) * 0.035 * efficiency
+        const diffuser = t > 0.55 ? ((t - 0.55) / 0.45) ** 1.4 * 0.1 : 0
+        let z = 0.028 - throat + diffuser
         let yy = y
         if (stalled && t > 0.25) {
-          // Broken / separated flow — jagged lateral + vertical scatter
-          const jag = Math.sin(t * 28 + y * 9) * 0.07 * (t - 0.25)
-          z += Math.abs(jag) * 0.55 + 0.02
-          yy += Math.sin(t * 17 + y * 5) * 0.09 * (t - 0.2)
+          const jag = Math.sin(t * 28 + y * 9) * 0.05 * (t - 0.25)
+          z += Math.abs(jag) * 0.45 + 0.015
+          yy += Math.sin(t * 17 + y * 5) * 0.04 * (t - 0.2)
         }
         pts.push([x, yy, z])
       }
       out.push(pts)
     }
     return out
-  }, [efficiency, stalled])
+  }, [efficiency, stalled, tunnelY, frontX, rearX])
 
   const color = stalled
     ? stallColor(speedNorm)
     : venturiColor(speedNorm, efficiency)
-  const opacity = stalled
-    ? 0.55
-    : 0.3 + clamp01(intensity / 5000) * 0.5
+  const opacity = stalled ? 0.55 : 0.3 + clamp01(intensity / 5000) * 0.5
 
   return (
     <group>
@@ -183,7 +273,7 @@ function UnderbodyVenturi({
       ))}
       {stalled && (
         <Text
-          position={[-0.2, 0, 0.22]}
+          position={[(frontX + rearX) / 2, 0, 0.22]}
           fontSize={0.065}
           color="#fb923c"
           anchorX="center"
@@ -199,40 +289,45 @@ function UnderbodyVenturi({
 }
 
 function RearWingWake({
+  config,
+  rearX,
   drsOpen,
   speedNorm,
   intensity,
 }: {
+  config: VehicleConfig
+  rearX: number
   drsOpen: boolean
   speedNorm: number
   intensity: number
 }) {
+  const halfW = config.rearTrack * 0.28
   const paths = useMemo(() => {
     const out: [number, number, number][][] = []
-    const spread = drsOpen ? 0.55 : 0.95
+    const spread = drsOpen ? 0.35 : 0.7
     const down = drsOpen ? 0.04 : 0.16
-    for (const y of [-0.4, 0, 0.4]) {
+    for (const y of [-halfW, 0, halfW]) {
       const pts: [number, number, number][] = []
       for (let i = 0; i <= 12; i++) {
         const t = i / 12
-        const x = -1.7 - t * 1.8
-        const z = 0.72 - t * down * (1 + t) + (drsOpen ? t * 0.02 : -t * 0.05)
-        const yy = y * (1 + t * spread * 0.35)
+        const x = rearX - 0.15 - t * 1.6
+        const z =
+          0.7 - t * down * (1 + t) + (drsOpen ? t * 0.02 : -t * 0.05)
+        const yy = y * (1 + t * spread * 0.25)
         pts.push([x, yy, Math.max(0.05, z)])
       }
       out.push(pts)
     }
-    // Flap cue stream when DRS open — flatter, less downwash
     if (drsOpen) {
       const flap: [number, number, number][] = []
       for (let i = 0; i <= 10; i++) {
         const t = i / 10
-        flap.push([-1.55 - t * 1.4, 0, 0.78 - t * 0.03])
+        flap.push([rearX - 0.05 - t * 1.3, 0, 0.76 - t * 0.03])
       }
       out.push(flap)
     }
     return out
-  }, [drsOpen])
+  }, [drsOpen, halfW, rearX])
 
   const color = drsOpen ? '#94a3b8' : speedColor(speedNorm)
   const opacity = 0.3 + clamp01(intensity / 4500) * 0.45
@@ -251,7 +346,7 @@ function RearWingWake({
       ))}
       {drsOpen && (
         <Text
-          position={[-2.1, 0, 0.95]}
+          position={[rearX - 0.9, 0, 0.95]}
           fontSize={0.06}
           color="#e2e8f0"
           anchorX="center"
@@ -275,11 +370,14 @@ function ForceArrows({
 }) {
   const { aero } = state
   const cg = config.cgPosition
-  const cop: [number, number, number] = [aero.copX, 0, Math.max(0.08, cg[2] * 0.45)]
+  const cop: [number, number, number] = [
+    aero.copX,
+    0,
+    Math.max(0.08, cg[2] * 0.45),
+  ]
   const dfLen = Math.max(0.12, aero.totalDownforceN * DF_SCALE)
   const dragLen = Math.max(0.08, aero.totalDragN * DRAG_SCALE)
 
-  // CoP↔CG shift marker (line in XY plane at low Z)
   const shiftPts: [number, number, number][] = [
     [cg[0], cg[1], 0.06],
     [aero.copX, 0, 0.06],
@@ -287,7 +385,6 @@ function ForceArrows({
 
   return (
     <group>
-      {/* CoP marker */}
       <mesh position={cop}>
         <sphereGeometry args={[0.045, 14, 14]} />
         <meshStandardMaterial
@@ -297,22 +394,9 @@ function ForceArrows({
         />
       </mesh>
 
-      {/* Downforce at CoP (−Z) */}
-      <IsoArrow
-        origin={cop}
-        direction={[0, 0, -1]}
-        length={dfLen}
-        color="#38bdf8"
-      />
-      {/* Drag at CoP (−X) */}
-      <IsoArrow
-        origin={cop}
-        direction={[-1, 0, 0]}
-        length={dragLen}
-        color="#f97316"
-      />
+      <IsoArrow origin={cop} direction={[0, 0, -1]} length={dfLen} color="#38bdf8" />
+      <IsoArrow origin={cop} direction={[-1, 0, 0]} length={dragLen} color="#f97316" />
 
-      {/* Downforce at CG for CoP vs CG comparison */}
       <IsoArrow
         origin={[cg[0], cg[1], cg[2]]}
         direction={[0, 0, -1]}
@@ -326,13 +410,7 @@ function ForceArrows({
         color="#fb923c"
       />
 
-      <Line
-        points={shiftPts}
-        color="#fbbf24"
-        lineWidth={2}
-        transparent
-        opacity={0.75}
-      />
+      <Line points={shiftPts} color="#fbbf24" lineWidth={2} transparent opacity={0.75} />
       <Text
         position={[(cg[0] + aero.copX) / 2, 0.15, 0.18]}
         fontSize={0.055}
@@ -348,7 +426,6 @@ function ForceArrows({
   )
 }
 
-/** Arrow authored in ISO; cylinder default is Y-up so we aim with quaternion. */
 function IsoArrow({
   origin,
   direction,
@@ -386,7 +463,6 @@ function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v))
 }
 
-/** Blue → cyan → magenta with rising dynamic pressure. */
 function speedColor(speedNorm: number): string {
   const t = clamp01(speedNorm)
   if (t < 0.45) {

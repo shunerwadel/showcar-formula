@@ -3,14 +3,13 @@ import { Text } from '@react-three/drei'
 import * as THREE from 'three'
 import type { TireCornerState, VehicleConfig, VehicleState } from '../../physics'
 import type { ModelCalibration } from './FormulaCarModel'
-import { DEFAULT_CALIBRATION } from './FormulaCarModel'
 
 export interface TireDynamicsOverlayProps {
   config: VehicleConfig
   state: VehicleState
   visible: boolean
   showAlphaLabels?: boolean
-  /** ISO offset from FormulaCarModel calibration (meters). */
+  /** Kept for API compatibility; chassis-frame patches do not re-apply GLTF offset. */
   calibration?: ModelCalibration
 }
 
@@ -19,21 +18,20 @@ const FORCE_SCALE = 1 / 8000
 
 /**
  * Pass 2 tire / dynamics overlays at each contact patch (ISO Z≈0.01).
- * Authored in ISO; parent ClassroomScene applies the ISO→Three root transform.
+ * Authored in chassis ISO (mid-axle origin) — same frame as CG marker / solver.
+ * Do not parent under FormulaCarModel calibration.offset (autofit already
+ * centers the GLTF; re-applying offset shifts overlays off the tires).
  */
 export function TireDynamicsOverlay({
   config,
   state,
   visible,
   showAlphaLabels = true,
-  calibration = DEFAULT_CALIBRATION,
 }: TireDynamicsOverlayProps) {
   if (!visible) return null
 
-  const offset = calibration.offset
-
   return (
-    <group position={offset}>
+    <group>
       {state.tires.map((tire) => (
         <CornerOverlay
           key={tire.corner}
