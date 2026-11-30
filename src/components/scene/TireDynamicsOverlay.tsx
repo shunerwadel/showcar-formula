@@ -99,12 +99,12 @@ function CornerOverlay({
         />
       </mesh>
 
-      {/* Fz arrow / cylinder */}
-      <mesh position={[0, 0, fzH / 2]}>
+      {/* Fz arrow along ISO +Z (Three cylinder/cone are Y-up → rotate onto Z) */}
+      <mesh position={[0, 0, fzH / 2]} rotation={[Math.PI / 2, 0, 0]}>
         <cylinderGeometry args={[0.025, 0.035, fzH, 10]} />
         <meshStandardMaterial color="#38bdf8" metalness={0.2} roughness={0.45} />
       </mesh>
-      <mesh position={[0, 0, fzH + 0.04]} rotation={[Math.PI, 0, 0]}>
+      <mesh position={[0, 0, fzH + 0.04]} rotation={[Math.PI / 2, 0, 0]}>
         <coneGeometry args={[0.05, 0.08, 10]} />
         <meshStandardMaterial color="#38bdf8" metalness={0.2} roughness={0.45} />
       </mesh>

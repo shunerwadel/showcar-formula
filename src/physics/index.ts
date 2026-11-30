@@ -32,6 +32,8 @@ export {
   alphaFromFy,
   clamp,
   coupleLateralG,
+  gripPeakN,
+  muEffective,
   normalizeControls,
   pacejkaFy,
   saturateCombined,

@@ -22,14 +22,19 @@ const PACEJKA_B = 10
 const PACEJKA_C = 1.3
 /** Linear cornering stiffness scale: Fy ≈ Cα · α_deg · (Fz/FzRef) before Pacejka shaping. */
 const CA_PER_FZ = 0.55 // N per deg per N of Fz — ~900 N/deg at 1600 N
+/** Load sensitivity: μ_eff falls as Fz rises so the outside tire saturates first. */
+const FZ_REF_N = 3500
+const LOAD_SENSITIVITY = 0.45
 const RIDE_RATE_N_PER_M = 120_000 // total heave-ish stiffness for deflection viz
 const ROLL_GAIN_DEG_PER_G = 2.8
 const PITCH_GAIN_DEG_PER_G = 1.6
 const HEAVE_GAIN_M_PER_G = 0.004
 const ACKERMANN_FACTOR = 0.55
+/** Floor for divisions only (yaw rate, β); reported speed may be 0. */
+const VX_EPS = 0.5
 
 export const CONTROL_LIMITS = {
-  speedMps: { min: 10, max: 85 },
+  speedMps: { min: 0, max: 85 },
   steeringDeg: { min: -25, max: 25 },
   longitudinalG: { min: -2.5, max: 1.2 },
   lateralG: { min: -2.5, max: 2.5 },
@@ -107,9 +112,22 @@ export function coupleLateralG(steeringDeg: number, speedMps: number): number {
   return clamp(raw, CONTROL_LIMITS.lateralG.min, CONTROL_LIMITS.lateralG.max)
 }
 
+/**
+ * Load-sensitive peak friction: μ_eff = μ / (1 + k·Fz/FzRef).
+ * Outside (heavy) tires get a lower μ_eff → higher saturation for the same slip.
+ */
+export function muEffective(fz: number, mu = MU): number {
+  const fzClamped = Math.max(fz, 0)
+  return mu / (1 + LOAD_SENSITIVITY * (fzClamped / FZ_REF_N))
+}
+
+export function gripPeakN(fz: number, mu = MU): number {
+  return muEffective(fz, mu) * Math.max(fz, 0)
+}
+
 /** Pacejka-style pure-slip lateral: D·sin(C·atan(B·α_rad)). */
 export function pacejkaFy(alphaDeg: number, fz: number, mu = MU): number {
-  const D = mu * Math.max(fz, 0)
+  const D = gripPeakN(fz, mu)
   if (D <= 0) return 0
   const alphaRad = (alphaDeg * Math.PI) / 180
   return D * Math.sin(PACEJKA_C * Math.atan(PACEJKA_B * alphaRad))
@@ -120,28 +138,29 @@ export function pacejkaFy(alphaDeg: number, fz: number, mu = MU): number {
  * Uses linear start then clamps to a peak-slip band so rears can saturate.
  */
 export function alphaFromFy(fyDemand: number, fz: number, mu = MU): number {
-  const D = mu * Math.max(fz, 0)
+  const D = gripPeakN(fz, mu)
   if (D <= 1e-3) return 0
   const ratio = clamp(fyDemand / D, -0.999, 0.999)
   // Invert D·sin(C·atan(B·α)) ≈ for small: D·C·B·α_rad
   const linearAlphaDeg =
-    ((fyDemand / Math.max(CA_PER_FZ * Math.max(fz, 1), 1)) )
+    fyDemand / Math.max(CA_PER_FZ * Math.max(fz, 1), 1)
   // Blend toward peak α as we approach friction limit (~7–9° for this B,C)
   const peakAlphaDeg = 8.5
   const sat = Math.abs(ratio)
   const alphaDeg =
-    (1 - sat) * linearAlphaDeg + sat * Math.sign(fyDemand || 1) * peakAlphaDeg * sat
+    (1 - sat) * linearAlphaDeg +
+    sat * Math.sign(fyDemand || 1) * peakAlphaDeg * sat
   return clamp(alphaDeg, -12, 12)
 }
 
-/** Combined-slip saturation: scale Fx,Fy to lie inside μFz circle. */
+/** Combined-slip saturation: scale Fx,Fy to lie inside load-sensitive μFz circle. */
 export function saturateCombined(
   fx: number,
   fy: number,
   fz: number,
   mu = MU,
 ): { fx: number; fy: number; fxy: number; gripPeak: number; saturation: number } {
-  const gripPeak = mu * Math.max(fz, 0)
+  const gripPeak = gripPeakN(fz, mu)
   const fxy = Math.hypot(fx, fy)
   if (gripPeak <= 1e-6) {
     return { fx: 0, fy: 0, fxy: 0, gripPeak: 0, saturation: 0 }
@@ -219,19 +238,22 @@ export function solveSteadyState(
   let fzFrontAxle = wFront + aeroFront - longTransfer
   let fzRearAxle = wRear + aeroRear + longTransfer
 
-  // Lateral load transfer (simplified LLTD ~ 55% front)
+  // Lateral load transfer (simplified LLTD ~ 55% front).
+  // ΔFz_total = m·|ay|·h / t ; each axle moves its share from inside → outside.
   const lltdFront = 0.55
-  const latTransferTotal = (m * Math.abs(ay) * h) / ((config.frontTrack + config.rearTrack) / 2)
+  const trackAvg = (config.frontTrack + config.rearTrack) / 2
+  const latTransferTotal = (m * Math.abs(ay) * h) / Math.max(trackAvg, 0.5)
   const latFront = latTransferTotal * lltdFront
   const latRear = latTransferTotal * (1 - lltdFront)
-  // +ay (left) → load to outside = right (−Y) = FR/RR
-  const toRight = ay >= 0 ? 1 : -1
+  // ISO +ay (left turn) → outside is right (−Y) = FR/RR: add Fz there, unload FL/RL.
+  // Signed: +ay → transferTowardRight = +1; −ay → −1 (outside = left = FL/RL).
+  const transferTowardRight = ay >= 0 ? 1 : -1
 
-  // FL, FR, RL, RR
-  let fzFL = fzFrontAxle / 2 - toRight * (latFront / 2)
-  let fzFR = fzFrontAxle / 2 + toRight * (latFront / 2)
-  let fzRL = fzRearAxle / 2 - toRight * (latRear / 2)
-  let fzRR = fzRearAxle / 2 + toRight * (latRear / 2)
+  // Full axle transfer T (not T/2): outside = axle/2 + T, inside = axle/2 − T.
+  let fzFL = fzFrontAxle / 2 - transferTowardRight * latFront
+  let fzFR = fzFrontAxle / 2 + transferTowardRight * latFront
+  let fzRL = fzRearAxle / 2 - transferTowardRight * latRear
+  let fzRR = fzRearAxle / 2 + transferTowardRight * latRear
 
   fzFL = Math.max(0, fzFL)
   fzFR = Math.max(0, fzFR)
@@ -253,9 +275,12 @@ export function solveSteadyState(
     config.frontTrack,
   )
 
-  const vx = Math.max(controls.speedMps, 0.5)
-  // Steady yaw rate from prescribed lateral accel (circular path).
-  const yawRate = ay / vx
+  // Reported chassis speed may be 0 (wheels stop); use VX_EPS only in denominators.
+  const speedMps = Math.max(0, controls.speedMps)
+  const vx = speedMps
+  const vxSafe = Math.max(speedMps, VX_EPS)
+  // Steady yaw rate from prescribed lateral accel (circular path); 0 when parked.
+  const yawRate = speedMps < 1e-6 ? 0 : ay / vxSafe
 
   /*
    * ROOT-CAUSE FIX (rear tires never saturated):

@@ -29,10 +29,10 @@ export const FORMULA_CAR_CONFIG: VehicleConfig = {
   frontalArea: 1.5,
 }
 
-/** Neutral control inputs for static classroom viewing. */
+/** Neutral control inputs for static classroom viewing (wheels stopped). */
 export const NEUTRAL_CONTROLS: ControlInputs = {
   ...DEFAULT_PASS2_CONTROLS,
-  speedMps: 10,
+  speedMps: 0,
   steeringDeg: 0,
   steeringAngleDeg: 0,
   longitudinalG: 0,
@@ -42,7 +42,7 @@ export const NEUTRAL_CONTROLS: ControlInputs = {
   drsOpen: false,
 }
 
-/** Static parked-ish state at origin (minimum classroom speed). */
+/** Static parked state at origin (speed 0 — no wheel spin). */
 export const STATIC_VEHICLE_STATE: VehicleState = solveSteadyState(
   FORMULA_CAR_CONFIG,
   NEUTRAL_CONTROLS,

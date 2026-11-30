@@ -181,7 +181,10 @@ function AnimatedVehicle({
     d.steerFL += (vehicleState.roadWheelSteerDeg[0] - d.steerFL) * k
     d.steerFR += (vehicleState.roadWheelSteerDeg[1] - d.steerFR) * k
 
-    spinRef.current += (speedMps / Math.max(config.tireRadius, 0.2)) * dt
+    // Wheel spin stops when speedMps is 0 (slider floor).
+    if (speedMps > 1e-6) {
+      spinRef.current += (speedMps / Math.max(config.tireRadius, 0.2)) * dt
+    }
 
     if (groupRef.current) {
       groupRef.current.position.z = d.heave
