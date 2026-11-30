@@ -13,6 +13,8 @@ export interface ModelSetupPanelProps {
   meshNames: string[]
   mapping: MeshMapping
   onMappingChange: (next: MeshMapping) => void
+  flipSpinAxis: boolean
+  onFlipSpinAxis: (v: boolean) => void
 }
 
 export function ModelSetupPanel({
@@ -22,6 +24,8 @@ export function ModelSetupPanel({
   meshNames,
   mapping,
   onMappingChange,
+  flipSpinAxis,
+  onFlipSpinAxis,
 }: ModelSetupPanelProps) {
   const [open, setOpen] = useState(true)
   const [copied, setCopied] = useState(false)
@@ -195,6 +199,18 @@ export function ModelSetupPanel({
               )}
             </div>
           </div>
+
+          <button
+            type="button"
+            onClick={() => onFlipSpinAxis(!flipSpinAxis)}
+            className={`w-full rounded-sm border px-3 py-2 text-xs transition ${
+              flipSpinAxis
+                ? 'border-amber-400/50 bg-amber-500/15 text-amber-100'
+                : 'border-white/15 bg-white/5 text-slate-200 hover:bg-white/10'
+            }`}
+          >
+            Flip Spin Axis {flipSpinAxis ? 'ON' : 'OFF'}
+          </button>
 
           <button
             type="button"

@@ -37,8 +37,11 @@ export interface FormulaCarModelProps {
   bodyOpacity?: number
   /** Show DRS flap raised (procedural hook; GLTF has no separate DRS mesh). */
   drsOpen?: boolean
-  /** Front road-wheel steer (deg), ISO + = left. */
+  /** Front road-wheel steer (deg), ISO + = left — used when steerFL/FR omitted. */
   steerDeg?: number
+  /** Optional Ackermann pair [FL, FR] (deg). */
+  steerFLDeg?: number
+  steerFRDeg?: number
   /** Wheel spin angle (rad) applied to all corners. */
   wheelSpinRad?: number
   /** Pass 2–4: heave of sprung mass (m), ISO +Z. */
@@ -47,6 +50,8 @@ export interface FormulaCarModelProps {
   pitchDeg?: number
   /** Pass 2–4: roll (deg), ISO + = right side down. */
   rollDeg?: number
+  /** Flip wheel spin axis (Mesh Inspector). */
+  flipSpinAxis?: boolean
   /** Live calibration from Model Setup inspector. */
   calibration?: ModelCalibration
   /** Optional overrides for mesh classification. */
@@ -109,10 +114,13 @@ export function FormulaCarModel({
   config,
   bodyOpacity = 1,
   steerDeg = 0,
+  steerFLDeg,
+  steerFRDeg,
   wheelSpinRad = 0,
   heave = 0,
   pitchDeg = 0,
   rollDeg = 0,
+  flipSpinAxis = false,
   calibration = DEFAULT_CALIBRATION,
   meshMapping,
   onModelInfo,
@@ -199,15 +207,18 @@ export function FormulaCarModel({
   ])
 
   useFrame(() => {
-    const steerRad = (steerDeg * Math.PI) / 180
+    const fl = ((steerFLDeg ?? steerDeg) * Math.PI) / 180
+    const fr = ((steerFRDeg ?? steerDeg) * Math.PI) / 180
+    const spinSign = flipSpinAxis ? -1 : 1
     for (const corner of Object.keys(prepared.wheelPivots) as Corner[]) {
       const pivot = prepared.wheelPivots[corner]
-      const isFront = corner === 'FL' || corner === 'FR'
       // Pivots live in pre-normalize GLTF space (Y-up, +Z forward, +X≈left).
       // Steer about up (Y); spin about lateral axle (X). After MODEL_ROTATION
       // these become ISO +Z steer and ISO +Y spin respectively.
-      pivot.steer.rotation.y = isFront ? steerRad : 0
-      pivot.spin.rotation.x = wheelSpinRad
+      if (corner === 'FL') pivot.steer.rotation.y = fl
+      else if (corner === 'FR') pivot.steer.rotation.y = fr
+      else pivot.steer.rotation.y = 0
+      pivot.spin.rotation.x = spinSign * wheelSpinRad
     }
   })
 

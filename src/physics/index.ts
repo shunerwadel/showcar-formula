@@ -2,6 +2,7 @@ export type {
   BodyStyle,
   ControlInputs,
   CornerId,
+  TireCornerState,
   UnitSystem,
   VehicleConfig,
   VehicleState,
@@ -11,9 +12,9 @@ export {
   FORMULA_CAR_CONFIG,
   NEUTRAL_CONTROLS,
   STATIC_VEHICLE_STATE,
-  axlePositions,
-  wheelCenterPositions,
 } from './presets'
+
+export { axlePositions, wheelCenterPositions } from './geometry'
 
 export {
   formatAngle,
@@ -22,3 +23,21 @@ export {
   formatMoment,
   unitLabels,
 } from './units'
+
+export {
+  CONTROL_LIMITS,
+  DEFAULT_PASS2_CONTROLS,
+  DYNAMICS_PRESETS,
+  ackermannSteer,
+  alphaFromFy,
+  clamp,
+  coupleLateralG,
+  gripPeakN,
+  muEffective,
+  normalizeControls,
+  pacejkaFy,
+  saturateCombined,
+  solveSteadyState,
+  type DynamicsPreset,
+  type DynamicsPresetId,
+} from './solver'

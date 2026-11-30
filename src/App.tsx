@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ClassroomScene } from './components/scene/ClassroomScene'
 import { ControlPanel } from './components/ui/ControlPanel'
+import { GGFrictionHud } from './components/ui/GGFrictionHud'
 import {
   CAMERA_PRESETS,
   type CameraPresetId,
@@ -11,8 +12,13 @@ import {
   type MeshMapping,
   type ModelCalibration,
 } from './components/scene/FormulaCarModel'
-import type { UnitSystem } from './physics'
-import { FORMULA_CAR_CONFIG } from './physics'
+import type { ControlInputs, UnitSystem } from './physics'
+import {
+  DEFAULT_PASS2_CONTROLS,
+  FORMULA_CAR_CONFIG,
+  coupleLateralG,
+  solveSteadyState,
+} from './physics'
 
 export default function App() {
   const [panelCollapsed, setPanelCollapsed] = useState(false)
@@ -28,6 +34,18 @@ export default function App() {
   const [mapping, setMapping] = useState<MeshMapping>({})
   const [bbox, setBBox] = useState<BBoxSize | null>(null)
   const autoOffsetApplied = useRef(false)
+
+  const [dynamicsControls, setDynamicsControls] = useState<ControlInputs>({
+    ...DEFAULT_PASS2_CONTROLS,
+  })
+  const [coupleLatFromSteer, setCoupleLatFromSteer] = useState(true)
+  const [tiresMode, setTiresMode] = useState(true)
+  const [flipSpinAxis, setFlipSpinAxis] = useState(false)
+
+  const vehicleState = useMemo(
+    () => solveSteadyState(FORMULA_CAR_CONFIG, dynamicsControls),
+    [dynamicsControls],
+  )
 
   const selectCamera = useCallback((id: CameraPresetId) => {
     setCameraPreset(id)
@@ -62,6 +80,16 @@ export default function App() {
     [],
   )
 
+  const onCoupleLat = useCallback((v: boolean) => {
+    setCoupleLatFromSteer(v)
+    if (v) {
+      setDynamicsControls((c) => ({
+        ...c,
+        lateralG: coupleLateralG(c.steeringDeg, c.speedMps),
+      }))
+    }
+  }, [])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (
@@ -80,6 +108,10 @@ export default function App() {
       if (e.key === 'x' || e.key === 'X') {
         e.preventDefault()
         cycleXray()
+      }
+      if (e.key === 't' || e.key === 'T') {
+        e.preventDefault()
+        setTiresMode((v) => !v)
       }
     }
     window.addEventListener('keydown', onKey)
@@ -116,15 +148,19 @@ export default function App() {
         </div>
       </header>
 
-      <div className="absolute bottom-4 left-4 z-20 rounded-sm border border-white/10 bg-[#071221]/85 px-3 py-2 backdrop-blur-sm">
-        <p className="font-display text-[10px] tracking-[0.2em] text-slate-400">
-          VEHICLE
-        </p>
-        <p className="text-sm text-slate-100">{FORMULA_CAR_CONFIG.name}</p>
-        <p className="font-mono text-[10px] text-slate-500">
-          ISO 8855 · {FORMULA_CAR_CONFIG.bodyStyle} · Dallara DW12
-        </p>
-      </div>
+      {tiresMode && <GGFrictionHud state={vehicleState} />}
+
+      {!tiresMode && (
+        <div className="absolute bottom-4 left-4 z-20 rounded-sm border border-white/10 bg-[#071221]/85 px-3 py-2 backdrop-blur-sm">
+          <p className="font-display text-[10px] tracking-[0.2em] text-slate-400">
+            VEHICLE
+          </p>
+          <p className="text-sm text-slate-100">{FORMULA_CAR_CONFIG.name}</p>
+          <p className="font-mono text-[10px] text-slate-500">
+            ISO 8855 · {FORMULA_CAR_CONFIG.bodyStyle} · Dallara DW12
+          </p>
+        </div>
+      )}
 
       <main
         className={`absolute inset-0 transition-[right] duration-300 ${
@@ -140,6 +176,10 @@ export default function App() {
           calibration={calibration}
           meshMapping={mapping}
           onModelInfo={onModelInfo}
+          vehicleState={vehicleState}
+          speedMps={dynamicsControls.speedMps}
+          showTireOverlay={tiresMode}
+          flipSpinAxis={flipSpinAxis}
         />
       </main>
 
@@ -162,6 +202,14 @@ export default function App() {
         meshNames={meshNames}
         mapping={mapping}
         onMappingChange={setMapping}
+        dynamicsControls={dynamicsControls}
+        onDynamicsControlsChange={setDynamicsControls}
+        coupleLatFromSteer={coupleLatFromSteer}
+        onCoupleLatFromSteer={onCoupleLat}
+        tiresMode={tiresMode}
+        onTiresMode={setTiresMode}
+        flipSpinAxis={flipSpinAxis}
+        onFlipSpinAxis={setFlipSpinAxis}
       />
     </div>
   )

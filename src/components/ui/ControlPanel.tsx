@@ -1,5 +1,5 @@
 import { CAMERA_PRESETS, type CameraPresetId } from '../scene/cameraPresets'
-import type { UnitSystem } from '../../physics'
+import type { ControlInputs, UnitSystem } from '../../physics'
 import { formatLength, unitLabels } from '../../physics'
 import { FORMULA_CAR_CONFIG } from '../../physics'
 import type {
@@ -8,6 +8,7 @@ import type {
   MeshMapping,
 } from '../scene/FormulaCarModel'
 import { ModelSetupPanel } from './ModelSetupPanel'
+import { DynamicsPanel } from './DynamicsPanel'
 
 export interface ControlPanelProps {
   collapsed: boolean
@@ -26,6 +27,14 @@ export interface ControlPanelProps {
   meshNames: string[]
   mapping: MeshMapping
   onMappingChange: (next: MeshMapping) => void
+  dynamicsControls: ControlInputs
+  onDynamicsControlsChange: (next: ControlInputs) => void
+  coupleLatFromSteer: boolean
+  onCoupleLatFromSteer: (v: boolean) => void
+  tiresMode: boolean
+  onTiresMode: (v: boolean) => void
+  flipSpinAxis: boolean
+  onFlipSpinAxis: (v: boolean) => void
 }
 
 export function ControlPanel({
@@ -45,6 +54,14 @@ export function ControlPanel({
   meshNames,
   mapping,
   onMappingChange,
+  dynamicsControls,
+  onDynamicsControlsChange,
+  coupleLatFromSteer,
+  onCoupleLatFromSteer,
+  tiresMode,
+  onTiresMode,
+  flipSpinAxis,
+  onFlipSpinAxis,
 }: ControlPanelProps) {
   const labels = unitLabels(units)
   const cfg = FORMULA_CAR_CONFIG
@@ -209,6 +226,15 @@ export function ControlPanel({
             </dl>
           </section>
 
+          <DynamicsPanel
+            controls={dynamicsControls}
+            onControlsChange={onDynamicsControlsChange}
+            coupleLatFromSteer={coupleLatFromSteer}
+            onCoupleLatFromSteer={onCoupleLatFromSteer}
+            tiresMode={tiresMode}
+            onTiresMode={onTiresMode}
+          />
+
           <ModelSetupPanel
             calibration={calibration}
             onCalibrationChange={onCalibrationChange}
@@ -216,10 +242,12 @@ export function ControlPanel({
             meshNames={meshNames}
             mapping={mapping}
             onMappingChange={onMappingChange}
+            flipSpinAxis={flipSpinAxis}
+            onFlipSpinAxis={onFlipSpinAxis}
           />
 
           <p className="mt-auto text-[10px] leading-relaxed text-slate-600">
-            Race Engineering Classroom · Pass 1 · Dallara DW12 GLTF (CC-BY-4.0)
+            Race Engineering Classroom · Pass 2 · Tires & Dynamics
           </p>
         </div>
       )}
