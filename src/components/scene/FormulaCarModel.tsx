@@ -102,6 +102,11 @@ interface PreparedGltf {
     Corner,
     { steer: THREE.Group; spin: THREE.Group; baseQuat: THREE.Quaternion }
   >
+  /** Rear-wing DRS flap pivot (GLTF ROAD_WING trailing element), if found. */
+  drsFlap: {
+    pivot: THREE.Group
+    closedQuat: THREE.Quaternion
+  } | null
   defaultMapping: MeshMapping
 }
 
@@ -113,6 +118,7 @@ interface PreparedGltf {
 export function FormulaCarModel({
   config,
   bodyOpacity = 1,
+  drsOpen = false,
   steerDeg = 0,
   steerFLDeg,
   steerFRDeg,
@@ -220,6 +226,22 @@ export function FormulaCarModel({
       else pivot.steer.rotation.y = 0
       pivot.spin.rotation.x = spinSign * wheelSpinRad
     }
+
+    // DRS: rotate rear-wing trailing flap about lateral axle (GLTF +X).
+    // Open ≈ −18° (flatter AoA); closed restores authored pose.
+    if (prepared.drsFlap) {
+      const { pivot, closedQuat } = prepared.drsFlap
+      if (drsOpen) {
+        const open = closedQuat.clone()
+        const delta = new THREE.Quaternion().setFromAxisAngle(
+          new THREE.Vector3(1, 0, 0),
+          (-18 * Math.PI) / 180,
+        )
+        pivot.quaternion.copy(open.multiply(delta))
+      } else {
+        pivot.quaternion.copy(closedQuat)
+      }
+    }
   })
 
   const pitchRad = (pitchDeg * Math.PI) / 180
@@ -298,8 +320,74 @@ function prepareGltf(source: THREE.Object3D): PreparedGltf {
   )
 
   const wheelPivots = buildWheelPivots(root, defaultMapping, meshEntries)
+  const drsFlap = buildDrsFlapPivot(root)
 
-  return { root, meshEntries, wheelPivots, defaultMapping }
+  return { root, meshEntries, wheelPivots, drsFlap, defaultMapping }
+}
+
+/**
+ * Find DALLARA_DW12_ROAD_WING and pivot its uppermost child mesh as a DRS flap.
+ * The DW12 export has no dedicated flap node — we pick the highest local-Y mesh.
+ */
+function buildDrsFlapPivot(root: THREE.Group): PreparedGltf['drsFlap'] {
+  const found: THREE.Object3D[] = []
+  root.traverse((obj) => {
+    const n = obj.name.toLowerCase()
+    if (n.includes('road_wing') || n.includes('wing_loda_0')) {
+      found.push(obj)
+    }
+  })
+  const wing = found[0]
+  if (!wing) return null
+
+  const meshChildren: THREE.Mesh[] = []
+  for (const child of wing.children) {
+    child.traverse((obj: THREE.Object3D) => {
+      const m = obj as THREE.Mesh
+      if (m.isMesh) meshChildren.push(m)
+    })
+  }
+  // Prefer direct mesh children of the wing assembly
+  const direct = wing.children.filter(
+    (c: THREE.Object3D) => (c as THREE.Mesh).isMesh,
+  ) as THREE.Mesh[]
+  const candidates = direct.length > 0 ? direct : meshChildren
+  if (candidates.length === 0) return null
+
+  root.updateMatrixWorld(true)
+  let best: THREE.Mesh | null = null
+  let bestY = -Infinity
+  for (const mesh of candidates) {
+    const box = new THREE.Box3().setFromObject(mesh)
+    const c = new THREE.Vector3()
+    box.getCenter(c)
+    if (c.y > bestY) {
+      bestY = c.y
+      best = mesh
+    }
+  }
+  if (!best) return null
+
+  const box = new THREE.Box3().setFromObject(best)
+  const center = new THREE.Vector3()
+  box.getCenter(center)
+
+  const pivot = new THREE.Group()
+  pivot.name = 'DRS_Flap_Pivot'
+  // Hinge near trailing edge: slightly aft of mesh center in GLTF +Z-forward
+  const hinge = center.clone()
+  hinge.z += (box.max.z - box.min.z) * 0.15
+  wing.worldToLocal(hinge)
+  wing.add(pivot)
+  pivot.position.copy(hinge)
+
+  best.updateWorldMatrix(true, false)
+  pivot.attach(best)
+
+  return {
+    pivot,
+    closedQuat: pivot.quaternion.clone(),
+  }
 }
 
 function buildWheelPivots(

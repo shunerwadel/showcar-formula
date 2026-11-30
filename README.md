@@ -1,8 +1,8 @@
 # Race Engineering Classroom
 
-Pass 1 of a high school race engineering / vehicle dynamics teaching web app.
+Pass 3 of a high school race engineering / vehicle dynamics teaching web app.
 
-Interactive 3D Formula car in **ISO 8855** coordinates (+X forward, +Y left, +Z up), with bodywork X-ray, camera presets, and metric/imperial units — built for the Motorsports Engineering Academy curriculum.
+Interactive 3D Formula car in **ISO 8855** coordinates (+X forward, +Y left, +Z up), with bodywork X-ray, tire dynamics, aerodynamics overlays, camera presets, and metric/imperial units — built for the Motorsports Engineering Academy curriculum.
 
 ## Stack
 
@@ -32,6 +32,7 @@ npm run preview
 | `1`–`5` | Camera presets |
 | `X` | Cycle bodywork X-ray (solid → X-ray → cutaway) |
 | `T` | Toggle Tires & Dynamics overlay |
+| `A` | Toggle Aerodynamics overlay |
 
 ## Architecture notes
 

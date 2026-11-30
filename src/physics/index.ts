@@ -1,4 +1,5 @@
 export type {
+  AeroState,
   BodyStyle,
   ControlInputs,
   CornerId,
@@ -37,7 +38,9 @@ export {
   normalizeControls,
   pacejkaFy,
   saturateCombined,
+  solveAero,
   solveSteadyState,
+  venturiEfficiency,
   type DynamicsPreset,
   type DynamicsPresetId,
 } from './solver'

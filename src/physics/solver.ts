@@ -1,5 +1,5 @@
 /**
- * Steady-state vehicle dynamics solver for Pass 2 classroom demos.
+ * Steady-state vehicle dynamics + aero solver for Pass 2/3 classroom demos.
  * Pure TypeScript — zero React / Three.js imports.
  *
  * ISO 8855: +X forward, +Y left, +Z up;
@@ -7,6 +7,7 @@
  */
 
 import type {
+  AeroState,
   ControlInputs,
   TireCornerState,
   VehicleConfig,
@@ -15,6 +16,7 @@ import type {
 import { wheelCenterPositions } from './geometry'
 
 const G = 9.80665
+const RHO = 1.225
 
 /** Classroom tire / chassis teaching constants (not full multi-body). */
 const MU = 1.65
@@ -26,6 +28,7 @@ const CA_PER_FZ = 0.55 // N per deg per N of Fz — ~900 N/deg at 1600 N
 const FZ_REF_N = 3500
 const LOAD_SENSITIVITY = 0.45
 const RIDE_RATE_N_PER_M = 120_000 // total heave-ish stiffness for deflection viz
+const AERO_HEAVE_RATE_N_PER_M = 180_000 // sprung compression from aero DF
 const ROLL_GAIN_DEG_PER_G = 2.8
 const PITCH_GAIN_DEG_PER_G = 1.6
 const HEAVE_GAIN_M_PER_G = 0.004
@@ -33,12 +36,46 @@ const ACKERMANN_FACTOR = 0.55
 /** Floor for divisions only (yaw rate, β); reported speed may be 0. */
 const VX_EPS = 0.5
 
+/** Wing / Venturi teaching coefficients (scaled for ~IndyCar classroom feel). */
+const FRONT_WING_AREA = 0.55
+const REAR_WING_AREA = 0.7
+const UNDERBODY_AREA = 1.35
+const BODY_CD_AREA = 0.55 // parasitic Cd·A besides wings
+/** Angle → Cl scale: Cl ≈ ANGLE_CL * (deg / REF_ANGLE). */
+const WING_ANGLE_REF_DEG = 20
+const FRONT_WING_CL = 1.55
+const REAR_WING_CL = 2.1
+const UNDERBODY_CL_PEAK = 2.4
+/** DRS open: rear wing retains this fraction of DF / induced drag. */
+const DRS_REAR_DF_FACTOR = 0.32
+const DRS_REAR_DRAG_FACTOR = 0.28
+/** Induced-drag factors: Cd ≈ k · Cl². */
+const FRONT_INDUCED_K = 0.22
+const REAR_INDUCED_K = 0.28
+const UNDERBODY_INDUCED_K = 0.12
+/**
+ * Venturi ride-height map (mm): peak suction near PEAK, stall below STALL.
+ * Efficiency rises as ride height drops toward PEAK, then collapses.
+ */
+const VENTURI_STALL_MM = 24
+const VENTURI_PEAK_MM = 32
+const VENTURI_SOFT_MM = 80
+/** Longitudinal stations for CoP / axle aero split (m, mid-axle origin). */
+const FRONT_WING_X = 1.85
+const REAR_WING_X = -1.95
+const UNDERBODY_COP_X = -0.05
+/** Underbody DF share attributed to front axle for Fz (teaching). */
+const UNDERBODY_FRONT_SHARE = 0.45
+
 export const CONTROL_LIMITS = {
   speedMps: { min: 0, max: 85 },
   steeringDeg: { min: -25, max: 25 },
   longitudinalG: { min: -2.5, max: 1.2 },
   lateralG: { min: -2.5, max: 2.5 },
   frontBrakeBias: { min: 0.5, max: 0.7 },
+  frontWingAngleDeg: { min: 5, max: 35 },
+  rearWingAngleDeg: { min: 5, max: 35 },
+  rideHeightMm: { min: 20, max: 80 },
 } as const
 
 export function clamp(v: number, lo: number, hi: number): number {
@@ -89,6 +126,22 @@ export function normalizeControls(
     partial.brake ??
     (longitudinalG < 0 ? clamp(-longitudinalG / 2.5, 0, 1) : 0)
 
+  const frontWingAngleDeg = clamp(
+    partial.frontWingAngleDeg ?? 18,
+    CONTROL_LIMITS.frontWingAngleDeg.min,
+    CONTROL_LIMITS.frontWingAngleDeg.max,
+  )
+  const rearWingAngleDeg = clamp(
+    partial.rearWingAngleDeg ?? 22,
+    CONTROL_LIMITS.rearWingAngleDeg.min,
+    CONTROL_LIMITS.rearWingAngleDeg.max,
+  )
+  const rideHeightMm = clamp(
+    partial.rideHeightMm ?? 40,
+    CONTROL_LIMITS.rideHeightMm.min,
+    CONTROL_LIMITS.rideHeightMm.max,
+  )
+
   return {
     steeringDeg,
     steeringAngleDeg: steeringDeg,
@@ -99,6 +152,112 @@ export function normalizeControls(
     throttle,
     brake,
     drsOpen: partial.drsOpen ?? false,
+    frontWingAngleDeg,
+    rearWingAngleDeg,
+    rideHeightMm,
+  }
+}
+
+/**
+ * Venturi efficiency vs ride height (mm).
+ * Soft (high) → moderate; drops toward PEAK → max suction; below STALL → sharp collapse.
+ */
+export function venturiEfficiency(rideHeightMm: number): {
+  efficiency: number
+  stalled: boolean
+} {
+  const h = clamp(
+    rideHeightMm,
+    CONTROL_LIMITS.rideHeightMm.min,
+    CONTROL_LIMITS.rideHeightMm.max,
+  )
+  if (h <= VENTURI_STALL_MM) {
+    // Sharp stall: 24 mm → ~0.55, 20 mm → ~0.12
+    const t = (h - CONTROL_LIMITS.rideHeightMm.min) / (VENTURI_STALL_MM - CONTROL_LIMITS.rideHeightMm.min)
+    return { efficiency: 0.12 + 0.43 * clamp(t, 0, 1), stalled: true }
+  }
+  if (h <= VENTURI_PEAK_MM) {
+    // Climb from stall floor to peak
+    const t = (h - VENTURI_STALL_MM) / (VENTURI_PEAK_MM - VENTURI_STALL_MM)
+    return { efficiency: 0.55 + 0.45 * clamp(t, 0, 1), stalled: false }
+  }
+  // Soften from peak down to high ride
+  const t = (h - VENTURI_PEAK_MM) / (VENTURI_SOFT_MM - VENTURI_PEAK_MM)
+  return { efficiency: 1 - 0.55 * clamp(t, 0, 1), stalled: false }
+}
+
+/**
+ * Pass 3 aero model: wings + Venturi underbody + DRS.
+ * Downforce magnitudes are positive (pressing car into track).
+ */
+export function solveAero(
+  config: VehicleConfig,
+  controls: ControlInputs,
+): AeroState {
+  const v = Math.max(0, controls.speedMps)
+  const q = 0.5 * RHO * v * v
+
+  const fwRatio = controls.frontWingAngleDeg / WING_ANGLE_REF_DEG
+  const rwRatio = controls.rearWingAngleDeg / WING_ANGLE_REF_DEG
+  const drsDf = controls.drsOpen ? DRS_REAR_DF_FACTOR : 1
+  const drsDrag = controls.drsOpen ? DRS_REAR_DRAG_FACTOR : 1
+
+  // Blend config CL/CD with parametric wing angles for curriculum continuity.
+  const configClScale = Math.abs(config.liftCoefficient) / 4.5
+  const configCdScale = config.dragCoefficient / 1.4
+
+  const clFront = FRONT_WING_CL * fwRatio * configClScale
+  const clRear = REAR_WING_CL * rwRatio * configClScale * drsDf
+  const { efficiency: venturiEff, stalled } = venturiEfficiency(controls.rideHeightMm)
+  const clUb = UNDERBODY_CL_PEAK * venturiEff * configClScale
+
+  const frontDownforceN = q * FRONT_WING_AREA * clFront
+  const rearDownforceN = q * REAR_WING_AREA * clRear
+  const underbodyDownforceN = q * UNDERBODY_AREA * clUb
+  const totalDownforceN = frontDownforceN + rearDownforceN + underbodyDownforceN
+
+  const cdFront = FRONT_INDUCED_K * clFront * clFront
+  const cdRear = REAR_INDUCED_K * (clRear / Math.max(drsDf, 0.05)) ** 2 * drsDrag
+  const cdUb = UNDERBODY_INDUCED_K * clUb * clUb
+  const frontal = config.frontalArea
+  const totalDragN =
+    q *
+    (BODY_CD_AREA * configCdScale +
+      FRONT_WING_AREA * cdFront +
+      REAR_WING_AREA * cdRear +
+      UNDERBODY_AREA * cdUb) *
+    (frontal / 1.5)
+
+  const liftToDrag = totalDragN > 1e-3 ? totalDownforceN / totalDragN : 0
+
+  // Axle aero: wings + underbody split
+  const aeroFront =
+    frontDownforceN + underbodyDownforceN * UNDERBODY_FRONT_SHARE
+  const aeroRear =
+    rearDownforceN + underbodyDownforceN * (1 - UNDERBODY_FRONT_SHARE)
+  const axleSum = aeroFront + aeroRear
+  const aeroBalanceFrontPct = axleSum > 1e-3 ? (100 * aeroFront) / axleSum : 50
+
+  // CoP from component stations
+  const moment =
+    frontDownforceN * FRONT_WING_X +
+    rearDownforceN * REAR_WING_X +
+    underbodyDownforceN * UNDERBODY_COP_X
+  const copX = totalDownforceN > 1e-3 ? moment / totalDownforceN : config.cgPosition[0]
+
+  return {
+    q,
+    frontDownforceN,
+    rearDownforceN,
+    underbodyDownforceN,
+    venturiDownforceN: underbodyDownforceN,
+    totalDownforceN,
+    totalDragN,
+    liftToDrag,
+    aeroBalanceFrontPct,
+    copX,
+    venturiStalled: stalled,
+    venturiEfficiency: venturiEff,
   }
 }
 
@@ -226,12 +385,12 @@ export function solveSteadyState(
   const ax = controls.longitudinalG * G
   const ay = controls.lateralG * G
 
-  // Aero downforce (~½ρV²·|CL|·A); CL negative → downforce magnitude
-  const rho = 1.225
-  const q = 0.5 * rho * controls.speedMps ** 2
-  const downforce = q * Math.abs(config.liftCoefficient) * config.frontalArea
-  const aeroFront = downforce * 0.42
-  const aeroRear = downforce * 0.58
+  // Pass 3 aero: wings + Venturi + DRS → axle DF for Fz / ride compression
+  const aero = solveAero(config, controls)
+  const aeroFront =
+    aero.frontDownforceN + aero.underbodyDownforceN * UNDERBODY_FRONT_SHARE
+  const aeroRear =
+    aero.rearDownforceN + aero.underbodyDownforceN * (1 - UNDERBODY_FRONT_SHARE)
 
   // Longitudinal load transfer: braking (−ax) → front; accel → rear
   const longTransfer = (m * ax * h) / L
@@ -266,8 +425,19 @@ export function solveSteadyState(
   // Attitude — brief: left turn (+latG) → body rolls right → negative ISO roll for teaching viz
   const rollDeg = -controls.lateralG * ROLL_GAIN_DEG_PER_G
   // Pitch: +ISO = nose down → dive under braking (−longG) is +pitch; squat under accel is −pitch
-  const pitchDeg = -controls.longitudinalG * PITCH_GAIN_DEG_PER_G
-  const heaveM = -Math.abs(controls.longitudinalG) * HEAVE_GAIN_M_PER_G
+  // Aero balance shift (CoP vs CG) adds a small teaching pitch at speed.
+  const aeroPitch =
+    aero.totalDownforceN > 50
+      ? ((aero.copX - config.cgPosition[0]) * aero.totalDownforceN) /
+        (m * G * L) *
+        2.2
+      : 0
+  const pitchDeg =
+    -controls.longitudinalG * PITCH_GAIN_DEG_PER_G + clamp(aeroPitch, -1.8, 1.8)
+  // Heave: long-g squat/dive + aero ride-height compression (high speed loads suspension)
+  const heaveM =
+    -Math.abs(controls.longitudinalG) * HEAVE_GAIN_M_PER_G -
+    aero.totalDownforceN / AERO_HEAVE_RATE_N_PER_M
 
   const [steerFL, steerFR] = ackermannSteer(
     controls.steeringDeg,
@@ -383,6 +553,7 @@ export function solveSteadyState(
       fzRL / fzSum,
       fzRR / fzSum,
     ],
+    aero,
   }
 }
 

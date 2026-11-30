@@ -40,6 +40,9 @@ export const NEUTRAL_CONTROLS: ControlInputs = {
   throttle: 0,
   brake: 0,
   drsOpen: false,
+  frontWingAngleDeg: 18,
+  rearWingAngleDeg: 22,
+  rideHeightMm: 40,
 }
 
 /** Static parked state at origin (speed 0 — no wheel spin). */
