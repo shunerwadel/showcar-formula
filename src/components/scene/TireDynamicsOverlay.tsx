@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { Text } from '@react-three/drei'
 import * as THREE from 'three'
 import type { TireCornerState, VehicleConfig, VehicleState } from '../../physics'
-import type { ModelCalibration } from './FormulaCarModel'
+import type { ModelCalibration } from './GltfRaceCar'
 
 export interface TireDynamicsOverlayProps {
   config: VehicleConfig

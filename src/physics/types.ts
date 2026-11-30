@@ -8,7 +8,7 @@
  */
 
 /** Supported vehicle body styles for multi-vehicle extensibility. */
-export type BodyStyle = 'formula' | 'stock_car'
+export type BodyStyle = 'formula' | 'hypercar' | 'stock_car'
 
 /** Unit system for classroom display. Internal physics values stay SI (meters, Newtons, Nm, degrees). */
 export type UnitSystem = 'metric' | 'imperial'

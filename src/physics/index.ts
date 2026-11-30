@@ -11,6 +11,7 @@ export type {
 
 export {
   FORMULA_CAR_CONFIG,
+  HYPERCAR_CONFIG,
   NEUTRAL_CONTROLS,
   STATIC_VEHICLE_STATE,
 } from './presets'

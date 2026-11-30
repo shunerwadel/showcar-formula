@@ -1,0 +1,576 @@
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
+import { useFrame } from '@react-three/fiber'
+import { useGLTF } from '@react-three/drei'
+import * as THREE from 'three'
+import { SkeletonUtils } from 'three-stdlib'
+import type { VehicleConfig } from '../../physics'
+import { wheelCenterPositions } from '../../physics'
+import {
+  DEFAULT_CALIBRATION,
+  HYPERCAR_GLTF_URL,
+  INDYCAR_GLTF_URL,
+  type BBoxSize,
+  type ModelCalibration,
+} from './gltf/modelCalibration'
+import {
+  buildDefaultMapping,
+  isFrontSteeringClass,
+  isWheelClass,
+  type MeshClassification,
+  type MeshMapping,
+} from './gltf/meshClassification'
+
+export type { ModelCalibration, BBoxSize, MeshClassification, MeshMapping }
+
+export interface GltfRaceCarProps {
+  /** Absolute public URL to the GLTF (e.g. /models/Indycar/IndyCar.gltf). */
+  url: string
+  config: VehicleConfig
+  /** Bodywork opacity 0..1 — 1 solid, mid X-ray, near 0 cutaway. */
+  bodyOpacity?: number
+  /** Show DRS flap raised when a rear-wing flap pivot is detected. */
+  drsOpen?: boolean
+  /** Front road-wheel steer (deg), ISO + = left — used when steerFL/FR omitted. */
+  steerDeg?: number
+  /** Optional Ackermann pair [FL, FR] (deg). */
+  steerFLDeg?: number
+  steerFRDeg?: number
+  /** Wheel spin angle (rad) applied to all corners. */
+  wheelSpinRad?: number
+  /** Pass 2–4: heave of sprung mass (m), ISO +Z. */
+  heave?: number
+  /** Pass 2–4: pitch (deg), ISO + = nose down. */
+  pitchDeg?: number
+  /** Pass 2–4: roll (deg), ISO + = right side down. */
+  rollDeg?: number
+  /** Flip wheel spin axis (Mesh Inspector). */
+  flipSpinAxis?: boolean
+  /** Live calibration from Model Setup inspector. */
+  calibration?: ModelCalibration
+  /** Optional overrides for mesh classification. */
+  meshMapping?: MeshMapping
+  /**
+   * When true, strip Sketchfab mirrored/cutaway duplicate assemblies
+   * (IndyCar LODA001 / CPIT001 pattern).
+   */
+  stripSketchfabDuplicates?: boolean
+  /** Fires when clone is ready with mesh names + measured bbox (ISO meters). */
+  onModelInfo?: (info: {
+    meshNames: string[]
+    mapping: MeshMapping
+    bbox: BBoxSize
+    autoOffset: [number, number, number]
+  }) => void
+}
+
+type Corner = 'FL' | 'FR' | 'RL' | 'RR'
+
+const CORNER_FROM_CLASS: Record<string, Corner> = {
+  wheel_fl: 'FL',
+  wheel_fr: 'FR',
+  wheel_rl: 'RL',
+  wheel_rr: 'RR',
+}
+
+/**
+ * Wheel contact patches on Z=0 from VehicleConfig geometry.
+ * Order: FL, FR, RL, RR in ISO meters.
+ */
+export function getWheelContactPatches(
+  config: VehicleConfig,
+): [
+  [number, number, number],
+  [number, number, number],
+  [number, number, number],
+  [number, number, number],
+] {
+  const centers = wheelCenterPositions(config)
+  return centers.map(([x, y]) => [x, y, 0] as [number, number, number]) as [
+    [number, number, number],
+    [number, number, number],
+    [number, number, number],
+    [number, number, number],
+  ]
+}
+
+interface PreparedGltf {
+  root: THREE.Group
+  meshEntries: { name: string; mesh: THREE.Mesh }[]
+  wheelPivots: Record<
+    Corner,
+    { steer: THREE.Group; spin: THREE.Group; baseQuat: THREE.Quaternion }
+  >
+  /** Rear-wing DRS flap pivot, if found. */
+  drsFlap: {
+    pivot: THREE.Group
+    closedQuat: THREE.Quaternion
+  } | null
+  defaultMapping: MeshMapping
+}
+
+/**
+ * Reusable GLTF race-car loader: normalize → ISO, bbox autofit, wheel pivots,
+ * bodywork X-ray opacity. Wheels / brakes stay solid under enclosed fenders.
+ */
+export function GltfRaceCar({
+  url,
+  config,
+  bodyOpacity = 1,
+  drsOpen = false,
+  steerDeg = 0,
+  steerFLDeg,
+  steerFRDeg,
+  wheelSpinRad = 0,
+  heave = 0,
+  pitchDeg = 0,
+  rollDeg = 0,
+  flipSpinAxis = false,
+  calibration = DEFAULT_CALIBRATION,
+  meshMapping,
+  stripSketchfabDuplicates = false,
+  onModelInfo,
+}: GltfRaceCarProps) {
+  const gltf = useGLTF(url)
+  const normalizeRef = useRef<THREE.Group>(null)
+  const prepared = useMemo(
+    () => prepareGltf(gltf.scene, { stripSketchfabDuplicates, rootName: config.id }),
+    [gltf.scene, stripSketchfabDuplicates, config.id],
+  )
+  const mapping =
+    meshMapping && Object.keys(meshMapping).length > 0
+      ? meshMapping
+      : prepared.defaultMapping
+  const autoApplied = useRef(false)
+  const infoSent = useRef(false)
+
+  // Reset autofit when the GLTF url / vehicle changes
+  useLayoutEffect(() => {
+    autoApplied.current = false
+    infoSent.current = false
+  }, [url, config.id])
+
+  // Apply classification + bodywork materials whenever mapping/opacity changes
+  useLayoutEffect(() => {
+    applyClassification(prepared, mapping, bodyOpacity)
+  }, [prepared, mapping, bodyOpacity])
+
+  // Auto bounding-box fit once: ground tires on Z=0, center X/Y; report info
+  useLayoutEffect(() => {
+    const group = normalizeRef.current
+    if (!group || autoApplied.current) return
+
+    const isoBox = measureIsoBox(group, calibration.scale, calibration.rotation, [
+      0, 0, 0,
+    ])
+    if (isoBox.isEmpty()) return
+
+    const size = new THREE.Vector3()
+    const center = new THREE.Vector3()
+    isoBox.getSize(size)
+    isoBox.getCenter(center)
+
+    const autoOffset: [number, number, number] = [
+      -center.x,
+      -center.y,
+      -isoBox.min.z,
+    ]
+
+    autoApplied.current = true
+
+    if (!infoSent.current) {
+      infoSent.current = true
+      onModelInfo?.({
+        meshNames: [...new Set(prepared.meshEntries.map((e) => e.name))],
+        mapping: prepared.defaultMapping,
+        bbox: { x: size.x, y: size.y, z: size.z },
+        autoOffset,
+      })
+    }
+  }, [prepared, calibration, onModelInfo, mapping, bodyOpacity])
+
+  // Refresh bbox readout when calibration / visibility changes.
+  useEffect(() => {
+    const group = normalizeRef.current
+    if (!group || !onModelInfo || !autoApplied.current) return
+    const isoBox = measureIsoBox(
+      group,
+      calibration.scale,
+      calibration.rotation,
+      calibration.offset,
+    )
+    if (isoBox.isEmpty()) return
+    const size = new THREE.Vector3()
+    isoBox.getSize(size)
+    setTimeout(() => {
+      onModelInfo({
+        meshNames: [...new Set(prepared.meshEntries.map((e) => e.name))],
+        mapping,
+        bbox: { x: size.x, y: size.y, z: size.z },
+        autoOffset: calibration.offset,
+      })
+    }, 0)
+  }, [
+    calibration.scale,
+    calibration.rotation,
+    calibration.offset,
+    mapping,
+    bodyOpacity,
+    prepared,
+    onModelInfo,
+  ])
+
+  useFrame(() => {
+    const fl = ((steerFLDeg ?? steerDeg) * Math.PI) / 180
+    const fr = ((steerFRDeg ?? steerDeg) * Math.PI) / 180
+    const spinSign = flipSpinAxis ? -1 : 1
+    for (const corner of Object.keys(prepared.wheelPivots) as Corner[]) {
+      const pivot = prepared.wheelPivots[corner]
+      // Pivots live in pre-normalize GLTF space (Y-up, +Z forward, +X≈left).
+      if (corner === 'FL') pivot.steer.rotation.y = fl
+      else if (corner === 'FR') pivot.steer.rotation.y = fr
+      else pivot.steer.rotation.y = 0
+      pivot.spin.rotation.x = spinSign * wheelSpinRad
+    }
+
+    if (prepared.drsFlap) {
+      const { pivot, closedQuat } = prepared.drsFlap
+      if (drsOpen) {
+        const open = closedQuat.clone()
+        const delta = new THREE.Quaternion().setFromAxisAngle(
+          new THREE.Vector3(1, 0, 0),
+          (-18 * Math.PI) / 180,
+        )
+        pivot.quaternion.copy(open.multiply(delta))
+      } else {
+        pivot.quaternion.copy(closedQuat)
+      }
+    }
+  })
+
+  const pitchRad = (pitchDeg * Math.PI) / 180
+  const rollRad = (rollDeg * Math.PI) / 180
+
+  return (
+    <group
+      position={[0, 0, heave]}
+      rotation={[rollRad, pitchRad, 0]}
+      userData={{
+        contactPatches: getWheelContactPatches(config),
+        vehicleId: config.id,
+      }}
+    >
+      <group
+        ref={normalizeRef}
+        scale={calibration.scale}
+        rotation={calibration.rotation}
+        position={calibration.offset}
+      >
+        <primitive object={prepared.root} />
+      </group>
+    </group>
+  )
+}
+
+/** Preload both classroom vehicles so switching is instant. */
+useGLTF.preload(INDYCAR_GLTF_URL)
+useGLTF.preload(HYPERCAR_GLTF_URL)
+
+/* -------------------------------------------------------------------------- */
+/* GLTF prepare / classify                                                    */
+/* -------------------------------------------------------------------------- */
+
+function prepareGltf(
+  source: THREE.Object3D,
+  opts: { stripSketchfabDuplicates: boolean; rootName: string },
+): PreparedGltf {
+  const root = SkeletonUtils.clone(source) as THREE.Group
+  root.name = `${opts.rootName}_Clone`
+
+  if (opts.stripSketchfabDuplicates) {
+    // Remove the Sketchfab mirrored/cutaway duplicate car (*.001 assemblies).
+    // GLTFLoader sanitizes "LODA.001_29" → "LODA001_29" (dot removed).
+    const toRemove: THREE.Object3D[] = []
+    root.traverse((obj) => {
+      const n = obj.name.toLowerCase()
+      if (n.includes('loda001') || n.includes('cpit001') || /001_\d+$/.test(n)) {
+        toRemove.push(obj)
+      }
+    })
+    for (const obj of toRemove) {
+      obj.parent?.remove(obj)
+    }
+  }
+
+  const meshEntries: { name: string; mesh: THREE.Mesh }[] = []
+  const assemblyNames: string[] = []
+
+  root.traverse((obj) => {
+    if (obj.name && !obj.name.startsWith('Object_')) {
+      assemblyNames.push(obj.name)
+    }
+    if ((obj as THREE.Mesh).isMesh) {
+      const mesh = obj as THREE.Mesh
+      const label =
+        mesh.parent && mesh.parent.name && !mesh.parent.name.startsWith('Object_')
+          ? mesh.parent.name
+          : mesh.name || `mesh_${meshEntries.length}`
+      mesh.name = label
+      mesh.castShadow = true
+      mesh.receiveShadow = true
+      meshEntries.push({ name: label, mesh })
+    }
+  })
+
+  const uniqueNames = [...new Set(meshEntries.map((e) => e.name))]
+  const defaultMapping = buildDefaultMapping(
+    uniqueNames.length > 0 ? uniqueNames : [...new Set(assemblyNames)],
+  )
+
+  const wheelPivots = buildWheelPivots(root, defaultMapping, meshEntries)
+  const drsFlap = buildDrsFlapPivot(root)
+
+  return { root, meshEntries, wheelPivots, drsFlap, defaultMapping }
+}
+
+/**
+ * Find a rear-wing assembly and pivot its uppermost child mesh as a DRS flap.
+ * Returns null when no wing is present (e.g. some hypercar exports).
+ */
+function buildDrsFlapPivot(root: THREE.Group): PreparedGltf['drsFlap'] {
+  const found: THREE.Object3D[] = []
+  root.traverse((obj) => {
+    const n = obj.name.toLowerCase()
+    if (
+      n.includes('road_wing') ||
+      n.includes('wing_loda_0') ||
+      n.includes('rear_wing') ||
+      n.includes('rearwing') ||
+      (n.includes('wing') && n.includes('rear'))
+    ) {
+      found.push(obj)
+    }
+  })
+  const wing = found[0]
+  if (!wing) return null
+
+  const meshChildren: THREE.Mesh[] = []
+  for (const child of wing.children) {
+    child.traverse((obj: THREE.Object3D) => {
+      const m = obj as THREE.Mesh
+      if (m.isMesh) meshChildren.push(m)
+    })
+  }
+  const direct = wing.children.filter(
+    (c: THREE.Object3D) => (c as THREE.Mesh).isMesh,
+  ) as THREE.Mesh[]
+  const candidates = direct.length > 0 ? direct : meshChildren
+  if (candidates.length === 0) return null
+
+  root.updateMatrixWorld(true)
+  let best: THREE.Mesh | null = null
+  let bestY = -Infinity
+  for (const mesh of candidates) {
+    const box = new THREE.Box3().setFromObject(mesh)
+    const c = new THREE.Vector3()
+    box.getCenter(c)
+    if (c.y > bestY) {
+      bestY = c.y
+      best = mesh
+    }
+  }
+  if (!best) return null
+
+  const box = new THREE.Box3().setFromObject(best)
+  const center = new THREE.Vector3()
+  box.getCenter(center)
+
+  const pivot = new THREE.Group()
+  pivot.name = 'DRS_Flap_Pivot'
+  const hinge = center.clone()
+  hinge.z += (box.max.z - box.min.z) * 0.15
+  wing.worldToLocal(hinge)
+  wing.add(pivot)
+  pivot.position.copy(hinge)
+
+  best.updateWorldMatrix(true, false)
+  pivot.attach(best)
+
+  return {
+    pivot,
+    closedQuat: pivot.quaternion.clone(),
+  }
+}
+
+function buildWheelPivots(
+  root: THREE.Group,
+  mapping: MeshMapping,
+  meshEntries: { name: string; mesh: THREE.Mesh }[],
+): PreparedGltf['wheelPivots'] {
+  const byCorner: Record<Corner, THREE.Mesh[]> = {
+    FL: [],
+    FR: [],
+    RL: [],
+    RR: [],
+  }
+
+  for (const { name, mesh } of meshEntries) {
+    const cls = mapping[name] ?? 'internal'
+    if (isWheelClass(cls)) {
+      byCorner[CORNER_FROM_CLASS[cls]].push(mesh)
+    }
+  }
+
+  const pivots = {} as PreparedGltf['wheelPivots']
+  const pivotRoot = new THREE.Group()
+  pivotRoot.name = 'WheelPivots'
+  root.add(pivotRoot)
+
+  for (const corner of Object.keys(byCorner) as Corner[]) {
+    const meshes = byCorner[corner]
+    const steer = new THREE.Group()
+    steer.name = `Steer_${corner}`
+    const spin = new THREE.Group()
+    spin.name = `Spin_${corner}`
+    steer.add(spin)
+    pivotRoot.add(steer)
+
+    if (meshes.length === 0) {
+      pivots[corner] = {
+        steer,
+        spin,
+        baseQuat: new THREE.Quaternion(),
+      }
+      continue
+    }
+
+    root.updateMatrixWorld(true)
+    const box = new THREE.Box3()
+    for (const m of meshes) box.expandByObject(m)
+    const center = new THREE.Vector3()
+    box.getCenter(center)
+
+    steer.position.copy(center)
+    spin.position.set(0, 0, 0)
+
+    for (const mesh of meshes) {
+      mesh.updateWorldMatrix(true, false)
+      spin.attach(mesh)
+    }
+
+    if (corner === 'FL' || corner === 'FR') {
+      steer.userData.frontSteering = true
+    }
+
+    pivots[corner] = {
+      steer,
+      spin,
+      baseQuat: steer.quaternion.clone(),
+    }
+  }
+
+  void isFrontSteeringClass
+
+  return pivots
+}
+
+/**
+ * Bodywork gets X-ray / cutaway opacity; wheels, brakes, and internals stay solid
+ * so enclosed fenders reveal running gear when bodyOpacity drops.
+ */
+function applyClassification(
+  prepared: PreparedGltf,
+  mapping: MeshMapping,
+  bodyOpacity: number,
+) {
+  for (const { name, mesh } of prepared.meshEntries) {
+    const cls = mapping[name] ?? 'internal'
+
+    if (cls === 'hidden') {
+      mesh.visible = false
+      continue
+    }
+    mesh.visible = true
+
+    if (cls === 'bodywork') {
+      ensureClonedMaterials(mesh)
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+      for (const mat of mats) {
+        if (!mat) continue
+        const m = mat as THREE.MeshStandardMaterial
+        m.transparent = bodyOpacity < 0.99
+        m.opacity = bodyOpacity
+        m.depthWrite = bodyOpacity > 0.5
+        m.needsUpdate = true
+      }
+      mesh.visible = bodyOpacity > 0.02
+    } else {
+      // Internals / wheels / brakes stay solid under X-ray
+      ensureOpaque(mesh)
+    }
+  }
+}
+
+function ensureOpaque(mesh: THREE.Mesh) {
+  const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+  for (const mat of mats) {
+    if (!mat) continue
+    const m = mat as THREE.MeshStandardMaterial
+    if (m.userData.__bodyworkCloned) {
+      m.transparent = false
+      m.opacity = 1
+      m.depthWrite = true
+      m.needsUpdate = true
+    }
+  }
+}
+
+function ensureClonedMaterials(mesh: THREE.Mesh) {
+  const cloneOne = (mat: THREE.Material) => {
+    if (mat.userData.__bodyworkCloned) return mat
+    const cloned = mat.clone()
+    cloned.userData.__bodyworkCloned = true
+    return cloned
+  }
+  if (Array.isArray(mesh.material)) {
+    mesh.material = mesh.material.map(cloneOne)
+  } else if (mesh.material) {
+    mesh.material = cloneOne(mesh.material)
+  }
+}
+
+/**
+ * Axis-aligned bounds in ISO meters for visible meshes under the normalize group.
+ */
+export function measureIsoBox(
+  normalizeGroup: THREE.Object3D,
+  scale: number,
+  rotation: [number, number, number],
+  offset: [number, number, number],
+): THREE.Box3 {
+  const box = new THREE.Box3()
+  const euler = new THREE.Euler(rotation[0], rotation[1], rotation[2], 'XYZ')
+  const quat = new THREE.Quaternion().setFromEuler(euler)
+  const m = new THREE.Matrix4().compose(
+    new THREE.Vector3(offset[0], offset[1], offset[2]),
+    quat,
+    new THREE.Vector3(scale, scale, scale),
+  )
+
+  normalizeGroup.updateMatrixWorld(true)
+  const invNorm = normalizeGroup.matrixWorld.clone().invert()
+
+  normalizeGroup.traverse((obj) => {
+    const mesh = obj as THREE.Mesh
+    if (!mesh.isMesh || !mesh.visible) return
+    const geom = mesh.geometry
+    if (!geom) return
+    if (!geom.boundingBox) geom.computeBoundingBox()
+    if (!geom.boundingBox) return
+    const local = geom.boundingBox.clone()
+    local.applyMatrix4(mesh.matrixWorld)
+    local.applyMatrix4(invNorm)
+    local.applyMatrix4(m)
+    box.union(local)
+  })
+  return box
+}

@@ -4,12 +4,12 @@ import { DEFAULT_PASS2_CONTROLS, solveSteadyState } from './solver'
 export { axlePositions, wheelCenterPositions } from './geometry'
 
 /**
- * Default open-wheel formula car (~IndyCar / F1-scale teaching model).
- * Dimensions chosen for classroom clarity: ~3.6 m wheelbase, ~1.6 m track, 0.30 m CG height.
+ * Default open-wheel IndyCar / formula classroom car.
+ * ~3.6 m wheelbase, ~1.6 m track, 0.30 m CG height.
  */
 export const FORMULA_CAR_CONFIG: VehicleConfig = {
-  id: 'formula-default',
-  name: 'Formula Classroom Car',
+  id: 'indycar',
+  name: 'IndyCar',
   bodyStyle: 'formula',
 
   wheelbase: 3.6,
@@ -27,6 +27,35 @@ export const FORMULA_CAR_CONFIG: VehicleConfig = {
   dragCoefficient: 1.4,
   liftCoefficient: -4.5,
   frontalArea: 1.5,
+}
+
+/**
+ * LMDh Hypercar teaching preset.
+ * Wheelbase 3.15 m, tracks ~1.68 m, overall width ~2.00 m,
+ * mass ≥1030 kg, CG ~0.36 m, enclosed bodywork, Venturi+diffuser, ~4:1 L/D.
+ */
+export const HYPERCAR_CONFIG: VehicleConfig = {
+  id: 'lmdh_hypercar',
+  name: 'LMDh Hypercar',
+  bodyStyle: 'hypercar',
+
+  wheelbase: 3.15,
+  frontTrack: 1.68,
+  rearTrack: 1.68,
+
+  // Slightly aft CG; height ~0.36 m (enclosed tub)
+  cgPosition: [-0.1, 0, 0.36],
+
+  tireRadius: 0.36,
+  frontTireWidth: 0.35,
+  rearTireWidth: 0.37,
+
+  mass: 1030,
+
+  // |CL|/CD ≈ 4 → teaching L/D near 4:1 with Venturi-heavy balance
+  dragCoefficient: 1.0,
+  liftCoefficient: -4.0,
+  frontalArea: 1.85,
 }
 
 /** Neutral control inputs for static classroom viewing (wheels stopped). */
