@@ -6,19 +6,45 @@ import {
   CAMERA_PRESETS,
   type CameraPresetId,
 } from './components/scene/cameraPresets'
-import {
-  DEFAULT_CALIBRATION,
-  type BBoxSize,
-  type MeshMapping,
-  type ModelCalibration,
-} from './components/scene/FormulaCarModel'
+import type {
+  BBoxSize,
+  MeshMapping,
+  ModelCalibration,
+} from './components/scene/GltfRaceCar'
 import type { ControlInputs, UnitSystem } from './physics'
 import {
   DEFAULT_PASS2_CONTROLS,
-  FORMULA_CAR_CONFIG,
   coupleLateralG,
   solveSteadyState,
 } from './physics'
+import {
+  DEFAULT_VEHICLE_ID,
+  VEHICLE_LIST,
+  VEHICLE_REGISTRY,
+  calibrationFromAsset,
+  type VehicleId,
+} from './vehicles/registry'
+
+interface VehicleUiState {
+  calibration: ModelCalibration
+  mapping: MeshMapping
+  meshNames: string[]
+  bbox: BBoxSize | null
+  flipSpinAxis: boolean
+  autoOffsetApplied: boolean
+}
+
+function initialVehicleUi(id: VehicleId): VehicleUiState {
+  const def = VEHICLE_REGISTRY[id]
+  return {
+    calibration: calibrationFromAsset(def.modelAsset),
+    mapping: { ...def.modelAsset.savedMeshAssignments },
+    meshNames: [],
+    bbox: null,
+    flipSpinAxis: def.modelAsset.wheelSpinAxisFlip,
+    autoOffsetApplied: false,
+  }
+}
 
 export default function App() {
   const [panelCollapsed, setPanelCollapsed] = useState(false)
@@ -28,12 +54,21 @@ export default function App() {
   const [cameraPreset, setCameraPreset] = useState<CameraPresetId>('isometric')
   const [cameraTransitionKey, setCameraTransitionKey] = useState(0)
 
-  const [calibration, setCalibration] =
-    useState<ModelCalibration>(DEFAULT_CALIBRATION)
-  const [meshNames, setMeshNames] = useState<string[]>([])
-  const [mapping, setMapping] = useState<MeshMapping>({})
-  const [bbox, setBBox] = useState<BBoxSize | null>(null)
-  const autoOffsetApplied = useRef(false)
+  const [vehicleId, setVehicleId] = useState<VehicleId>(DEFAULT_VEHICLE_ID)
+  const vehicle = VEHICLE_REGISTRY[vehicleId]
+
+  const [perVehicleUi, setPerVehicleUi] = useState<
+    Record<VehicleId, VehicleUiState>
+  >(() => ({
+    indycar: initialVehicleUi('indycar'),
+    lmdh_hypercar: initialVehicleUi('lmdh_hypercar'),
+  }))
+
+  const activeUi = perVehicleUi[vehicleId]
+  const autoOffsetRefs = useRef<Record<VehicleId, boolean>>({
+    indycar: false,
+    lmdh_hypercar: false,
+  })
 
   const [dynamicsControls, setDynamicsControls] = useState<ControlInputs>({
     ...DEFAULT_PASS2_CONTROLS,
@@ -41,11 +76,10 @@ export default function App() {
   const [coupleLatFromSteer, setCoupleLatFromSteer] = useState(true)
   const [tiresMode, setTiresMode] = useState(true)
   const [aeroMode, setAeroMode] = useState(true)
-  const [flipSpinAxis, setFlipSpinAxis] = useState(false)
 
   const vehicleState = useMemo(
-    () => solveSteadyState(FORMULA_CAR_CONFIG, dynamicsControls),
-    [dynamicsControls],
+    () => solveSteadyState(vehicle.physicsConfig, dynamicsControls),
+    [vehicle.physicsConfig, dynamicsControls],
   )
 
   const selectCamera = useCallback((id: CameraPresetId) => {
@@ -61,6 +95,21 @@ export default function App() {
     })
   }, [])
 
+  const switchVehicle = useCallback((id: VehicleId) => {
+    setVehicleId(id)
+    // Camera preset + Cutaway/Tires/Aero teaching modes intentionally preserved.
+  }, [])
+
+  const patchActiveUi = useCallback(
+    (patch: Partial<VehicleUiState>) => {
+      setPerVehicleUi((prev) => ({
+        ...prev,
+        [vehicleId]: { ...prev[vehicleId], ...patch },
+      }))
+    },
+    [vehicleId],
+  )
+
   const onModelInfo = useCallback(
     (info: {
       meshNames: string[]
@@ -68,17 +117,24 @@ export default function App() {
       bbox: BBoxSize
       autoOffset: [number, number, number]
     }) => {
-      setMeshNames(info.meshNames)
-      setMapping((prev) =>
-        Object.keys(prev).length > 0 ? prev : info.mapping,
-      )
-      setBBox(info.bbox)
-      if (!autoOffsetApplied.current) {
-        autoOffsetApplied.current = true
-        setCalibration((c) => ({ ...c, offset: info.autoOffset }))
-      }
+      setPerVehicleUi((prev) => {
+        const cur = prev[vehicleId]
+        const next: VehicleUiState = {
+          ...cur,
+          meshNames: info.meshNames,
+          mapping:
+            Object.keys(cur.mapping).length > 0 ? cur.mapping : info.mapping,
+          bbox: info.bbox,
+        }
+        if (!autoOffsetRefs.current[vehicleId]) {
+          autoOffsetRefs.current[vehicleId] = true
+          next.autoOffsetApplied = true
+          next.calibration = { ...cur.calibration, offset: info.autoOffset }
+        }
+        return { ...prev, [vehicleId]: next }
+      })
     },
-    [],
+    [vehicleId],
   )
 
   const onCoupleLat = useCallback((v: boolean) => {
@@ -131,7 +187,7 @@ export default function App() {
         <div className="absolute bottom-10 left-10 h-64 w-64 -rotate-6 border border-slate-400/20" />
       </div>
 
-      <header className="absolute left-0 top-0 z-20 flex items-center gap-4 px-5 py-4">
+      <header className="absolute left-0 top-0 z-20 flex flex-wrap items-center gap-4 px-5 py-4">
         <div className="flex h-10 w-10 items-center justify-center rounded-sm bg-[#052f5f] shadow-lg shadow-[#052f5f]/40">
           <svg viewBox="0 0 32 32" className="h-6 w-6" aria-hidden>
             <path
@@ -151,6 +207,12 @@ export default function App() {
             RACE ENGINEERING CLASSROOM
           </h1>
         </div>
+
+        <VehicleSwitcher
+          vehicleId={vehicleId}
+          onSwitch={switchVehicle}
+          className="ml-2"
+        />
       </header>
 
       {tiresMode && <GGFrictionHud state={vehicleState} />}
@@ -182,9 +244,9 @@ export default function App() {
           <p className="font-display text-[10px] tracking-[0.2em] text-slate-400">
             VEHICLE
           </p>
-          <p className="text-sm text-slate-100">{FORMULA_CAR_CONFIG.name}</p>
+          <p className="text-sm text-slate-100">{vehicle.label}</p>
           <p className="font-mono text-[10px] text-slate-500">
-            ISO 8855 · {FORMULA_CAR_CONFIG.bodyStyle} · Dallara DW12
+            ISO 8855 · {vehicle.physicsConfig.bodyStyle} · {vehicle.id}
           </p>
         </div>
       )}
@@ -195,21 +257,22 @@ export default function App() {
         }`}
       >
         <ClassroomScene
-          config={FORMULA_CAR_CONFIG}
+          config={vehicle.physicsConfig}
+          vehicle={vehicle}
           bodyOpacity={bodyOpacity}
           showIsoAxes={showIsoAxes}
           cameraPreset={cameraPreset}
           cameraTransitionKey={cameraTransitionKey}
           drsOpen={dynamicsControls.drsOpen}
           frontWingAngleDeg={dynamicsControls.frontWingAngleDeg}
-          calibration={calibration}
-          meshMapping={mapping}
+          calibration={activeUi.calibration}
+          meshMapping={activeUi.mapping}
           onModelInfo={onModelInfo}
           vehicleState={vehicleState}
           speedMps={dynamicsControls.speedMps}
           showTireOverlay={tiresMode}
           showAeroOverlay={aeroMode}
-          flipSpinAxis={flipSpinAxis}
+          flipSpinAxis={activeUi.flipSpinAxis}
         />
       </main>
 
@@ -226,12 +289,15 @@ export default function App() {
         onToggleUnits={() =>
           setUnits((u) => (u === 'metric' ? 'imperial' : 'metric'))
         }
-        calibration={calibration}
-        onCalibrationChange={setCalibration}
-        bbox={bbox}
-        meshNames={meshNames}
-        mapping={mapping}
-        onMappingChange={setMapping}
+        vehicleConfig={vehicle.physicsConfig}
+        vehicleId={vehicleId}
+        vehicleLabel={vehicle.label}
+        calibration={activeUi.calibration}
+        onCalibrationChange={(calibration) => patchActiveUi({ calibration })}
+        bbox={activeUi.bbox}
+        meshNames={activeUi.meshNames}
+        mapping={activeUi.mapping}
+        onMappingChange={(mapping) => patchActiveUi({ mapping })}
         dynamicsControls={dynamicsControls}
         onDynamicsControlsChange={setDynamicsControls}
         coupleLatFromSteer={coupleLatFromSteer}
@@ -241,9 +307,45 @@ export default function App() {
         aeroMode={aeroMode}
         onAeroMode={setAeroMode}
         vehicleState={vehicleState}
-        flipSpinAxis={flipSpinAxis}
-        onFlipSpinAxis={setFlipSpinAxis}
+        flipSpinAxis={activeUi.flipSpinAxis}
+        onFlipSpinAxis={(flipSpinAxis) => patchActiveUi({ flipSpinAxis })}
       />
+    </div>
+  )
+}
+
+function VehicleSwitcher({
+  vehicleId,
+  onSwitch,
+  className = '',
+}: {
+  vehicleId: VehicleId
+  onSwitch: (id: VehicleId) => void
+  className?: string
+}) {
+  return (
+    <div
+      className={`pointer-events-auto flex rounded-sm border border-white/15 bg-[#071221]/85 p-0.5 backdrop-blur-sm ${className}`}
+      role="group"
+      aria-label="Vehicle"
+    >
+      {VEHICLE_LIST.map((v) => {
+        const active = v.id === vehicleId
+        return (
+          <button
+            key={v.id}
+            type="button"
+            onClick={() => onSwitch(v.id)}
+            className={`rounded-sm px-3 py-1.5 font-display text-[11px] tracking-[0.12em] transition ${
+              active
+                ? 'bg-[#e31837] text-white'
+                : 'text-slate-400 hover:bg-white/5 hover:text-slate-200'
+            }`}
+          >
+            {v.label.toUpperCase()}
+          </button>
+        )
+      })}
     </div>
   )
 }

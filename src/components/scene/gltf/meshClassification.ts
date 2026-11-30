@@ -38,28 +38,45 @@ export function isWheelClass(
   )
 }
 
+function isRunningGearName(n: string): boolean {
+  return (
+    n.includes('tire') ||
+    n.includes('wheel') ||
+    n.includes('disc') ||
+    n.includes('rim') ||
+    n.includes('brake') ||
+    n.includes('caliper') ||
+    n.includes('calliper') ||
+    n.includes('rotor')
+  )
+}
+
 /**
- * Case-insensitive name → default classification for the Dallara DW12 export.
- * Duplicate `.001` disc meshes are hidden (mirrored ghosts); `.001` body halves stay bodywork.
+ * Case-insensitive name → default classification for IndyCar DW12 + LMDh Hypercar.
+ * Enclosed bodywork is X-ray capable so wheels/brakes stay visible under fenders.
  */
 export function classifyMeshName(name: string): MeshClassification {
   const n = name.toLowerCase()
 
-  // Sketchfab export includes a second mirrored/cutaway car as *.001 assemblies.
-  // Three.js GLTFLoader strips the dot, so "LODA.001_29" becomes "LODA001_29".
-  if (/\d*001_?\d*$/.test(n) || n.includes('loda001') || n.includes('cpit001')) {
+  // Sketchfab IndyCar mirrored/cutaway duplicate (LODA.001 → LODA001).
+  if (n.includes('loda001') || n.includes('cpit001') || /loda\.?001|cpit\.?001/.test(n)) {
     return 'hidden'
   }
 
   const corner = detectCorner(n)
-  if (
-    corner &&
-    (n.includes('tire') ||
-      n.includes('wheel') ||
-      n.includes('disc') ||
-      n.includes('rim'))
-  ) {
+  if (corner && isRunningGearName(n)) {
     return corner
+  }
+
+  // Bare brake / disc names without corner tokens → keep solid under X-ray
+  if (
+    n.includes('brake') ||
+    n.includes('caliper') ||
+    n.includes('calliper') ||
+    n.includes('rotor') ||
+    (n.includes('disc') && !n.includes('bumper'))
+  ) {
+    return 'internal'
   }
 
   if (
@@ -70,9 +87,34 @@ export function classifyMeshName(name: string): MeshClassification {
     n.includes('fwing') ||
     n.includes('bumper') ||
     n.includes('mirror') ||
-    n.includes('lights') ||
+    n.includes('light') ||
     n.includes('paint') ||
-    n.includes('badge')
+    n.includes('badge') ||
+    // Enclosed hypercar / Porsche 963 bodywork
+    n.includes('fender') ||
+    n.includes('door') ||
+    n.includes('glass') ||
+    n.includes('window') ||
+    n.includes('canopy') ||
+    n.includes('roof') ||
+    n.includes('hood') ||
+    n.includes('trunk') ||
+    n.includes('splitter') ||
+    n.includes('diffuser') ||
+    n.includes('skirt') ||
+    n.includes('shell') ||
+    n.includes('cover') ||
+    n.includes('panel') ||
+    n.includes('fairing') ||
+    n.includes('nose') ||
+    n.includes('tail') ||
+    n.includes('grille') ||
+    n.includes('carbon') ||
+    n.includes('coloured') ||
+    n.includes('colored') ||
+    n.includes('textured') ||
+    n.includes('base_geo') ||
+    n.includes('base_material')
   ) {
     return 'bodywork'
   }
@@ -86,13 +128,23 @@ export function classifyMeshName(name: string): MeshClassification {
     n.includes('steering') ||
     n.includes('engine') ||
     n.includes('gearbox') ||
-    n.includes('foam')
+    n.includes('foam') ||
+    n.includes('cage') ||
+    n.includes('tub') ||
+    n.includes('frame')
   ) {
     return 'internal'
   }
 
-  // Default: treat unknown named assemblies as bodywork (X-ray capable)
-  if (n.includes('dallara') || n.includes('dw12')) {
+  // Brand / program defaults → bodywork (X-ray capable)
+  if (
+    n.includes('dallara') ||
+    n.includes('dw12') ||
+    n.includes('hypercar') ||
+    n.includes('lmdh') ||
+    n.includes('porsche') ||
+    n.includes('963')
+  ) {
     return 'bodywork'
   }
 
@@ -102,7 +154,21 @@ export function classifyMeshName(name: string): MeshClassification {
 function detectCorner(
   n: string,
 ): 'wheel_fl' | 'wheel_fr' | 'wheel_rl' | 'wheel_rr' | null {
-  // Prefer explicit LF/RF/LR/RR tokens used by this asset
+  // Porsche 963 export: "3DWheel Front L", "Calliper Front R", etc.
+  if (/front\s*l\b/.test(n) || n.includes('front l') || n.includes('front_l')) {
+    return 'wheel_fl'
+  }
+  if (/front\s*r\b/.test(n) || n.includes('front r') || n.includes('front_r')) {
+    return 'wheel_fr'
+  }
+  if (/rear\s*l\b/.test(n) || n.includes('rear l') || n.includes('rear_l')) {
+    return 'wheel_rl'
+  }
+  if (/rear\s*r\b/.test(n) || n.includes('rear r') || n.includes('rear_r')) {
+    return 'wheel_rr'
+  }
+
+  // IndyCar DW12: LF/RF/LR/RR tokens
   if (/(?:^|_|[^a-z])lf(?:[^a-z]|$)/.test(n) || n.includes('_lf_') || n.endsWith('_lf')) {
     return 'wheel_fl'
   }
@@ -113,7 +179,6 @@ function detectCorner(
     return 'wheel_rl'
   }
   if (/(?:^|_|[^a-z])rr(?:[^a-z]|$)/.test(n) || n.includes('_rr_') || n.endsWith('_rr')) {
-    // bumper_rr is rear bumper, not a wheel — caller checks tire/wheel/disc first
     return 'wheel_rr'
   }
   if (n.includes('fl') && (n.includes('tire') || n.includes('wheel') || n.includes('disc'))) {

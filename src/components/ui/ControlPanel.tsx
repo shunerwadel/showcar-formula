@@ -1,12 +1,17 @@
 import { CAMERA_PRESETS, type CameraPresetId } from '../scene/cameraPresets'
-import type { ControlInputs, UnitSystem, VehicleState } from '../../physics'
+import type {
+  ControlInputs,
+  UnitSystem,
+  VehicleConfig,
+  VehicleState,
+} from '../../physics'
 import { formatLength, unitLabels } from '../../physics'
-import { FORMULA_CAR_CONFIG } from '../../physics'
 import type {
   BBoxSize,
   ModelCalibration,
   MeshMapping,
-} from '../scene/FormulaCarModel'
+} from '../scene/GltfRaceCar'
+import type { VehicleId } from '../../vehicles/registry'
 import { ModelSetupPanel } from './ModelSetupPanel'
 import { DynamicsPanel } from './DynamicsPanel'
 import { AeroPanel } from './AeroPanel'
@@ -22,6 +27,9 @@ export interface ControlPanelProps {
   onToggleIsoAxes: () => void
   units: UnitSystem
   onToggleUnits: () => void
+  vehicleConfig: VehicleConfig
+  vehicleId: VehicleId
+  vehicleLabel: string
   calibration: ModelCalibration
   onCalibrationChange: (next: ModelCalibration) => void
   bbox: BBoxSize | null
@@ -52,6 +60,9 @@ export function ControlPanel({
   onToggleIsoAxes,
   units,
   onToggleUnits,
+  vehicleConfig,
+  vehicleId,
+  vehicleLabel,
   calibration,
   onCalibrationChange,
   bbox,
@@ -71,7 +82,7 @@ export function ControlPanel({
   onFlipSpinAxis,
 }: ControlPanelProps) {
   const labels = unitLabels(units)
-  const cfg = FORMULA_CAR_CONFIG
+  const cfg = vehicleConfig
 
   return (
     <aside
@@ -252,6 +263,8 @@ export function ControlPanel({
           />
 
           <ModelSetupPanel
+            vehicleId={vehicleId}
+            vehicleLabel={vehicleLabel}
             calibration={calibration}
             onCalibrationChange={onCalibrationChange}
             bbox={bbox}
@@ -263,7 +276,7 @@ export function ControlPanel({
           />
 
           <p className="mt-auto text-[10px] leading-relaxed text-slate-600">
-            Race Engineering Classroom · Pass 3 · Aerodynamics
+            Race Engineering Classroom · Multi-vehicle · {vehicleLabel}
           </p>
         </div>
       )}

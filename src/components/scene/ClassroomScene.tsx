@@ -4,6 +4,8 @@ import { ContactShadows, Environment, Html } from '@react-three/drei'
 import type { Group } from 'three'
 import type { VehicleConfig, VehicleState } from '../../physics'
 import { FORMULA_CAR_CONFIG } from '../../physics'
+import type { VehicleDefinition } from '../../vehicles/registry'
+import { VEHICLE_REGISTRY } from '../../vehicles/registry'
 import { VehicleModel } from './VehicleModel'
 import { GroundGrid } from './GroundGrid'
 import { IsoAxisHelper } from './IsoAxisHelper'
@@ -11,10 +13,11 @@ import { CameraController } from './CameraController'
 import { TireDynamicsOverlay } from './TireDynamicsOverlay'
 import { AeroOverlay } from './AeroOverlay'
 import type { CameraPresetId } from './cameraPresets'
-import type { MeshMapping, ModelCalibration } from './FormulaCarModel'
+import type { MeshMapping, ModelCalibration } from './GltfRaceCar'
 
 export interface ClassroomSceneProps {
   config?: VehicleConfig
+  vehicle: VehicleDefinition
   bodyOpacity: number
   showIsoAxes: boolean
   cameraPreset: CameraPresetId
@@ -43,6 +46,7 @@ export interface ClassroomSceneProps {
  */
 export function ClassroomScene({
   config = FORMULA_CAR_CONFIG,
+  vehicle = VEHICLE_REGISTRY.indycar,
   bodyOpacity,
   showIsoAxes,
   cameraPreset,
@@ -104,13 +108,15 @@ export function ClassroomScene({
           fallback={
             <Html center>
               <div className="rounded-sm border border-white/10 bg-[#071221]/90 px-4 py-2 font-mono text-xs text-slate-300">
-                Loading IndyCar GLTF…
+                Loading {vehicle.label} GLTF…
               </div>
             </Html>
           }
         >
           <AnimatedVehicle
+            key={vehicle.id}
             config={config}
+            vehicle={vehicle}
             bodyOpacity={bodyOpacity}
             drsOpen={drsOpen}
             calibration={calibration}
@@ -154,6 +160,7 @@ export function ClassroomScene({
 
 function AnimatedVehicle({
   config,
+  vehicle,
   bodyOpacity,
   drsOpen,
   calibration,
@@ -164,6 +171,7 @@ function AnimatedVehicle({
   flipSpinAxis,
 }: {
   config: VehicleConfig
+  vehicle: VehicleDefinition
   bodyOpacity: number
   drsOpen?: boolean
   calibration?: ModelCalibration
@@ -194,7 +202,6 @@ function AnimatedVehicle({
     d.steerFL += (vehicleState.roadWheelSteerDeg[0] - d.steerFL) * k
     d.steerFR += (vehicleState.roadWheelSteerDeg[1] - d.steerFR) * k
 
-    // Wheel spin stops when speedMps is 0 (slider floor).
     if (speedMps > 1e-6) {
       spinRef.current += (speedMps / Math.max(config.tireRadius, 0.2)) * dt
     }
@@ -218,6 +225,7 @@ function AnimatedVehicle({
     <group ref={groupRef}>
       <VehicleModel
         config={config}
+        vehicle={vehicle}
         bodyOpacity={bodyOpacity}
         drsOpen={drsOpen}
         steerFLDeg={d.steerFL}

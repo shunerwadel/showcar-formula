@@ -1,12 +1,15 @@
 import { useMemo, useState } from 'react'
-import type { BBoxSize, ModelCalibration } from '../scene/FormulaCarModel'
+import type { BBoxSize, ModelCalibration } from '../scene/GltfRaceCar'
 import {
   MESH_CLASSIFICATION_OPTIONS,
   type MeshClassification,
   type MeshMapping,
 } from '../scene/gltf/meshClassification'
+import type { VehicleId } from '../../vehicles/registry'
 
 export interface ModelSetupPanelProps {
+  vehicleId: VehicleId
+  vehicleLabel: string
   calibration: ModelCalibration
   onCalibrationChange: (next: ModelCalibration) => void
   bbox: BBoxSize | null
@@ -18,6 +21,8 @@ export interface ModelSetupPanelProps {
 }
 
 export function ModelSetupPanel({
+  vehicleId,
+  vehicleLabel,
   calibration,
   onCalibrationChange,
   bbox,
@@ -53,10 +58,14 @@ export function ModelSetupPanel({
   }
 
   const copyConfig = async () => {
+    // Per-vehicle calibration payload for registry.savedMeshAssignments paste-back.
     const payload = {
+      vehicleId,
+      vehicleLabel,
       MODEL_SCALE: calibration.scale,
       MODEL_ROTATION_EULER: calibration.rotation,
       MODEL_OFFSET: calibration.offset,
+      wheelSpinAxisFlip: flipSpinAxis,
       meshMapping: mapping,
       bbox,
     }
@@ -66,8 +75,7 @@ export function ModelSetupPanel({
       setCopied(true)
       setTimeout(() => setCopied(false), 1500)
     } catch {
-      // Fallback for environments without clipboard permissions
-      console.info('Mapping config:\n', text)
+      console.info(`[${vehicleId}] Mapping config:\n`, text)
       setCopied(true)
       setTimeout(() => setCopied(false), 1500)
     }
@@ -81,7 +89,7 @@ export function ModelSetupPanel({
         className="flex w-full items-center justify-between px-3 py-2 text-left hover:bg-white/5"
       >
         <h2 className="font-display text-xs tracking-[0.2em] text-[#e31837]">
-          MODEL SETUP / MESH INSPECTOR
+          MODEL SETUP · {vehicleLabel.toUpperCase()}
         </h2>
         <span className="text-slate-500">{open ? '▾' : '▸'}</span>
       </button>
@@ -118,9 +126,9 @@ export function ModelSetupPanel({
             label="Scale"
             value={calibration.scale}
             min={0.05}
-            max={2}
-            step={0.001}
-            display={calibration.scale.toFixed(3)}
+            max={Math.max(200, calibration.scale)}
+            step={calibration.scale > 5 ? 0.1 : 0.001}
+            display={calibration.scale.toFixed(calibration.scale > 5 ? 2 : 3)}
             onChange={setScale}
           />
 
@@ -217,7 +225,9 @@ export function ModelSetupPanel({
             onClick={copyConfig}
             className="w-full rounded-sm border border-white/15 bg-white/5 px-3 py-2 text-xs text-slate-200 hover:bg-white/10"
           >
-            {copied ? 'Copied ✓' : 'Copy Mapping Config'}
+            {copied
+              ? `Copied ${vehicleLabel} ✓`
+              : `Copy Mapping Config (${vehicleLabel})`}
           </button>
         </div>
       )}
